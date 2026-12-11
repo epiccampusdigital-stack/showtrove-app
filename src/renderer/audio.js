@@ -218,8 +218,9 @@ function albumPageHtml(al) {
 
 function booksHtml() {
   const m = model();
+  if (A.booksTab === 'read') return readHtml();
   if (A.book) return bookPageHtml(findBook(A.book));
-  if (!m.books.length) return scanningNote() + emptyAudio('books');
+  if (!m.books.length) return `<div class="page audio-page"><div class="page-head"><h1>Audiobooks</h1>${booksTabs()}</div></div>` + scanningNote() + emptyAudio('books');
   const going = m.books.filter(b => A.bookProgress[b.id] && !A.bookProgress[b.id].done).sort((a, b) => A.bookProgress[b.id].at - A.bookProgress[a.id].at);
   const cont = going.slice(0, 6).map((b, i) => {
     const frac = bookFrac(b), left = b.duration * (1 - frac);
@@ -230,7 +231,7 @@ function booksHtml() {
       <span class="bc-play">${icon('play')}</span></button>`;
   }).join('');
   return `<div class="page audio-page">${scanningNote()}
-    <div class="page-head"><h1>Audiobooks</h1><span class="count">${m.books.length} book${m.books.length > 1 ? 's' : ''}</span></div>
+    <div class="page-head"><h1>Audiobooks</h1><span class="count">${m.books.length} book${m.books.length > 1 ? 's' : ''}</span>${booksTabs()}</div>
     ${cont ? `<div class="bcont-grid">${cont}</div>` : ''}
     <h2 class="row-title grid-title">Library</h2>
     <div class="agrid">${m.books.map(bookCard).join('')}</div></div>`;
@@ -347,6 +348,7 @@ function audioView() {
 }
 function bindAudio(main) {
   bindDJ(main);
+  bindRead(main);
   $$('[data-aadd]', main).forEach(b => b.onclick = async () => { setAudio(await api.addAudioFolder(b.dataset.aadd)); });
   $$('[data-mtab]', main).forEach(b => b.onclick = () => { A.musicTab = b.dataset.mtab; DJ.playlist = null; DJ.set = null; if (A.musicTab !== 'albums') A.artist = null; rerender(); });
   const mq = $('#mQ', main);

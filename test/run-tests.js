@@ -2,7 +2,7 @@
 const assert = require('assert');
 const path = require('path');
 const { parseFile } = require('../src/main/parser');
-const { srtToVtt } = require('../src/main/subtitles');
+const { srtToVtt, tidyVtt } = require('../src/main/subtitles');
 
 const root = path.join(path.sep, 'lib');
 const P = (...p) => path.join(root, ...p);
@@ -39,6 +39,19 @@ t('srt->vtt', () => {
   assert.ok(v.startsWith('WEBVTT'));
   assert.ok(v.includes('00:00:01.500 --> 00:00:03.000'));
   assert.ok(v.includes('<i>World</i>'));
+});
+
+t('subtitles: no positioning, no duplicates, max two lines at once', () => {
+  const v = tidyVtt('WEBVTT\n\n00:00:01.000 --> 00:00:04.000 line:10% position:50% align:start\nHello\n\n00:00:01.000 --> 00:00:04.000\nHello\n\n00:00:02.000 --> 00:00:05.000\nB\n\n00:00:02.500 --> 00:00:06.000\nC\n\n00:00:02.600 --> 00:00:06.000\nD\n');
+  assert.ok(!/line:|position:|align:/.test(v));
+  assert.strictEqual((v.match(/Hello/g) || []).length, 1);
+  const cues = v.split('\n\n').filter(x => x.includes('-->')).map(x => { const m = x.match(/([\d:.]+) --> ([\d:.]+)/); const f = z => { const p = z.split(':'); return +p[0] * 3600 + +p[1] * 60 + +p[2]; }; return [f(m[1]), f(m[2])]; });
+  for (let x = 0; x < 6; x += 0.1) assert.ok(cues.filter(c => c[0] <= x && x < c[1]).length <= 2, 'more than 2 lines at ' + x);
+});
+t('subtitles: ASS drawings are dropped', () => {
+  const { assToVtt } = require('../src/main/subtitles');
+  const v = tidyVtt(assToVtt('[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Real words\nDialogue: 1,0:00:01.00,0:00:03.00,Sign,,0,0,0,,{\\p1}m 0 0 l 100 0 100 100{\\p0}\n'));
+  assert.ok(v.includes('Real words') && !v.includes('m 0 0'));
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

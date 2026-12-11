@@ -25,6 +25,7 @@ protocol.registerSchemesAsPrivileged([{
 
 let win, store, stopWatching = () => {};
 const enc = p => Buffer.from(p, 'utf8').toString('base64url');
+const reader = require('./reader');
 const dec = s => Buffer.from(s, 'base64url').toString('utf8');
 
 const MIME = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mkv': 'video/webm', '.mov': 'video/mp4', '.ogv': 'video/ogg', '.jpg': 'image/jpeg', '.png': 'image/png',
@@ -42,6 +43,18 @@ function registerProtocol() {
       if (kind === 'img') {
         const file = path.join(store.imagesDir, path.basename(arg));
         return new Response(fs.createReadStream(file), { headers: { 'Content-Type': MIME[path.extname(file)] || 'image/jpeg', 'Cache-Control': 'max-age=31536000', 'Access-Control-Allow-Origin': '*' } });
+      }
+      if (kind === 'rcover') {
+        const file = path.join(app.getPath('userData'), 'readcovers', path.basename(arg));
+        return new Response(fs.createReadStream(file), { headers: { 'Content-Type': MIME[path.extname(file)] || 'image/jpeg', 'Cache-Control': 'max-age=31536000' } });
+      }
+      if (kind === 'book') {
+        // cv://book/<id>/<path inside the book>: pages of a comic, chapters / images / styles of an EPUB
+        const i = arg.indexOf('/'), id = arg.slice(0, i), name = arg.slice(i + 1);
+        const b = (store.data.readLib || []).find(x => x.id === id);
+        const r = b && await reader.entry(b, name);
+        if (!r) return new Response('Not found', { status: 404 });
+        return new Response(r.buf, { headers: { 'Content-Type': r.type, 'Cache-Control': 'max-age=3600' } });
       }
       if (kind === 'emb') {
         // subtitle track built into the video file (MKV/MP4)
@@ -668,3 +681,28 @@ ipcMain.handle('pin-set', (_e, { pin, old }) => {
 
 app.on('before-quit', () => { try { store.flush(); } catch { /* ignore */ } });
 app.on('window-all-closed', () => app.quit());
+
+// ---------- Reading: EPUB, comics, manga ----------
+const readState = () => ({ folders: store.data.readFolders || [], books: store.data.readLib || [], progress: store.data.readProgress || {} });
+async function readScan() {
+  const lib = await reader.scan(store.data.readFolders || [], path.join(app.getPath('userData'), 'readcovers'), store.data.readLib || []);
+  store.data.readLib = lib; store.save();
+  return readState();
+}
+ipcMain.handle('read-state', async (_e, scan) => (scan ? readScan() : readState()));
+ipcMain.handle('read-add-folder', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Choose a folder with books or comics', properties: ['openDirectory', 'multiSelections'] });
+  if (r.canceled) return readState();
+  store.data.readFolders ||= [];
+  for (const f of r.filePaths) if (!store.data.readFolders.includes(f)) store.data.readFolders.push(f);
+  store.save();
+  return readScan();
+});
+ipcMain.handle('read-remove-folder', async (_e, f) => { store.data.readFolders = (store.data.readFolders || []).filter(x => x !== f); return readScan(); });
+ipcMain.handle('read-open', async (_e, id) => {
+  const b = (store.data.readLib || []).find(x => x.id === id);
+  if (!b) throw new Error('That book is no longer in your library');
+  if (b.kind === 'pdf') { shell.openPath(b.path); return { kind: 'external' }; }
+  return { ...(await reader.describe(b)), book: { id: b.id, title: b.title, author: b.author, kind: b.kind } };
+});
+ipcMain.handle('read-progress', (_e, id, p) => { (store.data.readProgress ||= {})[id] = { ...p, at: Date.now() }; store.save(); return true; });
