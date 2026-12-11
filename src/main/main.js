@@ -497,6 +497,30 @@ ipcMain.handle('set-fullscreen', (_e, v) => { win.setFullScreen(!!v); });
 
 // Pop-out player: the window shrinks into a small video that floats over your other apps
 let compact = null; // where the window was before, to put it back
+// Pop-out window options you can change while it is open: how see-through it is, whether it stays in front, size, click-through
+const popCfg = () => (store.data.popCtl ||= { opacity: 1, pinned: true, size: { video: 'M', audio: 'M' } });
+const POP_W = { video: { S: 320, M: 480, L: 720 }, audio: { S: 320, M: 400, L: 520 } };
+function applyPop(o = {}) {
+  if (!win || win.isDestroyed()) return popCfg();
+  const c = popCfg();
+  if (o.opacity != null) c.opacity = Math.max(0.25, Math.min(1, +o.opacity || 1));
+  if (o.pinned != null) c.pinned = !!o.pinned;
+  if (compact) {
+    try { win.setOpacity(c.opacity); } catch { /* not supported */ }
+    if (o.pinned != null || o.fresh) { win.setAlwaysOnTop(c.pinned, 'screen-saver'); win.setVisibleOnAllWorkspaces?.(c.pinned, { visibleOnFullScreen: true }); }
+    if (o.ignore != null) { try { win.setIgnoreMouseEvents(!!o.ignore, { forward: true }); } catch { /* ignore */ } }
+    if (o.size && POP_W[compact.kind || 'video'][o.size]) {
+      const kind = compact.kind || 'video'; c.size[kind] = o.size;
+      const b = win.getBounds(), wa = screen.getDisplayMatching(b).workArea;
+      const w = Math.min(POP_W[kind][o.size], wa.width - 16);
+      const h = kind === 'audio' ? Math.round(w * (o.size === 'L' ? 0.66 : 0.68)) : Math.round(w * 9 / 16);
+      win.setBounds({ x: Math.max(wa.x, Math.min(b.x + b.width - w, wa.x + wa.width - w)), y: Math.max(wa.y, Math.min(b.y + b.height - h, wa.y + wa.height - h)), width: w, height: h });
+    }
+  }
+  store.save();
+  return { opacity: c.opacity, pinned: c.pinned, size: c.size[compact?.kind || 'video'] };
+}
+ipcMain.handle('compact-opts', (_e, o) => applyPop(o || {}));
 function setCompact(on, kind = 'video') {
   if (!win || win.isDestroyed()) return false;
   if (on && !compact) {
@@ -507,24 +531,25 @@ function setCompact(on, kind = 'video') {
     if (win.isMaximized()) win.unmaximize();
     const saved = audio ? store.data.popoutAudio : store.data.popout;
     const wa = screen.getDisplayMatching(saved || win.getBounds()).workArea;
-    const w = Math.round(Math.min(saved?.width || (audio ? 400 : 480), wa.width * 0.6));
+    const w = Math.round(Math.min(saved?.width || POP_W[audio ? 'audio' : 'video'][popCfg().size[audio ? 'audio' : 'video']] || (audio ? 400 : 480), wa.width * 0.6));
     const h = audio ? Math.round(Math.min(saved?.height || 270, wa.height * 0.7)) : Math.round(w * 9 / 16);
     const x = saved ? Math.min(Math.max(saved.x, wa.x), wa.x + wa.width - w) : wa.x + wa.width - w - 24;
     const y = saved ? Math.min(Math.max(saved.y, wa.y), wa.y + wa.height - h) : wa.y + wa.height - h - 24;
     win.setMinimumSize(audio ? 300 : 256, audio ? 210 : 144);
     win.setBounds({ x, y, width: w, height: h });
     win.setAspectRatio(audio ? 0 : 16 / 9);
-    win.setAlwaysOnTop(true, audio ? 'screen-saver' : 'floating');
-    win.setVisibleOnAllWorkspaces?.(true);
+    compact.kind = kind;
+    applyPop({ fresh: true });
     // Music pop-out: frosted glass you can see through, always in front
     if (audio && process.platform === 'win32') { try { win.setBackgroundColor('#00000000'); win.setBackgroundMaterial?.('acrylic'); } catch { /* older Windows */ } }
     win.setMaximizable(false);
     if (process.platform === 'win32') { try { win.setTitleBarOverlay({ color: '#00000000', symbolColor: '#00000000', height: 1 }); } catch { /* older Windows */ } }
     compact.kind = kind;
-    send('compact', { on: true, kind });
+    send('compact', { on: true, kind, ...applyPop({}) });
   } else if (!on && compact) {
     try { store.data[compact.kind === 'audio' ? 'popoutAudio' : 'popout'] = win.getBounds(); store.save(); } catch { /* fine */ }
     const was = compact.kind;
+    try { win.setIgnoreMouseEvents(false); win.setOpacity(1); } catch { /* ignore */ }
     win.setAlwaysOnTop(false);
     win.setVisibleOnAllWorkspaces?.(false);
     if (process.platform === 'win32') { try { win.setBackgroundMaterial?.('none'); win.setBackgroundColor('#0b0b0f'); } catch { /* older Windows */ } }

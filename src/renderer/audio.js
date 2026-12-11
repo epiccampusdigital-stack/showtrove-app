@@ -513,6 +513,7 @@ const AP = (() => {
     if (m.kind !== 'audio') return;
     document.body.classList.toggle('compact', m.on);
     document.body.classList.toggle('compact-audio', m.on);
+    PopCtl.set(m.on ? m : null); if (!m.on) PopCtl.reset();
     if (m.on) { if (!cur()) { api.setCompact(false, 'audio'); return; } closeFull(); buildPop(); }
     else { pop?.remove(); pop = null; }
   });
@@ -520,10 +521,8 @@ const AP = (() => {
     pop?.remove();
     pop = html('<div class="ap-pop" role="region" aria-label="Now playing"></div>');
     document.body.append(pop);
-    pop.addEventListener('click', e => {
-      if (e.target.closest('[data-ap="back"]')) return api.setCompact(false, 'audio');
-      onBarClick(e);
-    });
+    PopCtl.bind(pop, { onBack: () => api.setCompact(false, 'audio'), onClose: () => stop() });
+    pop.addEventListener('click', e => { if (e.target.closest('[data-pop]')) return; onBarClick(e); });
     pop.addEventListener('pointerdown', e => { const r = e.target.closest('[data-np="seek"]'); if (r) scrub(e, r); });
     paintPop();
   }
@@ -537,14 +536,11 @@ const AP = (() => {
     pop.classList.toggle('reading', !!reading);
     pop.innerHTML = `
       <div class="ap-bg">${cover ? `<img src="${img(cover)}" alt="">` : ''}</div>
-      <div class="ap-bar">
-        <button class="ap-btn" data-ap="back" aria-label="Back to Showtrove" title="Back to Showtrove (Esc)">${icon('left')}<span>Back</span></button>
-        <span class="ap-grip" aria-hidden="true"></span>
-        <button class="ap-btn danger" data-np="close" aria-label="Stop and close" title="Stop and close">${icon('x')}<span>Close</span></button>
-      </div>
+      ${PopCtl.html('audio')}
       <div class="ap-top">
         <span class="ap-art">${cover ? `<img src="${img(cover)}" alt="">` : `<span class="art-fallback" style="--h:${hueOf(title)}">${icon(book ? 'book' : 'note')}</span>`}</span>
         <span class="ap-info"><b>${esc(title)}</b><small>${esc(sub)}</small></span>
+        ${book ? '' : heartBtn(t.path, 'np ap-heart')}
       </div>
       ${reading ? '<div class="ap-read"><p class="ap-now"></p><p class="ap-next"></p></div>' : ''}
       <div class="np-seek"><span class="num" data-np-t>0:00</span><div class="np-rail" data-np="seek"><i data-np-fill></i><b data-np-knob></b></div><span class="num" data-np-d></span></div>
@@ -552,7 +548,7 @@ const AP = (() => {
         ${book ? `<button class="icon-btn" data-np="b30" aria-label="Back 30 seconds">${icon('back30')}</button>` : `<button class="icon-btn ${ctx.shuffled ? 'on' : ''}" data-np="shuffle" aria-label="Shuffle">${icon('shuffle')}</button><button class="icon-btn" data-np="prev" aria-label="Previous">${icon('prevtrack')}</button>`}
         <button class="np-play" data-np="toggle" aria-label="Play or pause">${icon(el.paused ? 'play' : 'pause')}</button>
         ${book ? `<button class="icon-btn" data-np="f30" aria-label="Forward 30 seconds">${icon('fwd30')}</button>` : `<button class="icon-btn" data-np="next" aria-label="Next">${icon('next')}</button>`}
-        ${book ? `<button class="np-pill" data-np="speed" title="Speed">${fmtSpeed(ctx.speed)}</button><button class="icon-btn ${sleepEnd || sleepChapter !== false ? 'on' : ''}" data-np="sleep" aria-label="Sleep timer" title="Sleep timer">${icon('moon')}</button>` : heartBtn(t.path, 'np')}
+        ${book ? `<button class="np-pill" data-np="speed" title="Speed">${fmtSpeed(ctx.speed)}</button><button class="icon-btn ${sleepEnd || sleepChapter !== false ? 'on' : ''}" data-np="sleep" aria-label="Sleep timer" title="Sleep timer">${icon('moon')}</button>` : ''}
       </div>`;
     lastPopLine = -2;
     tick();

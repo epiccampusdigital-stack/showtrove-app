@@ -74,7 +74,7 @@ const Player = (() => {
           <button class="icon-btn" id="plFull" aria-label="Full screen (F)">${icon('full')}</button>
         </div>
       </div>
-      <div class="pl-drag" title="Drag to move"><i></i></div>
+      <div class="pl-pop-top">${PopCtl.html('video')}</div>
       <div class="pl-mini-bar"><button class="icon-btn pl-cmp" id="plMiniB10" aria-label="Back 10 seconds">${icon('back10')}</button><button class="icon-btn" id="plMiniPlay" aria-label="Play or pause">${icon('pause')}</button><button class="icon-btn pl-cmp" id="plMiniF10" aria-label="Forward 10 seconds">${icon('fwd10')}</button><span class="pl-mini-t">${esc(d.title)}</span><button class="icon-btn pl-lbl-btn" id="plMiniBig" aria-label="Back to Showtrove" title="Back to Showtrove">${icon('left')}<span class="pl-lbl">Back</span></button><button class="icon-btn pl-lbl-btn" id="plMiniX" aria-label="Close player" title="Close player">${icon('x')}<span class="pl-lbl">Close</span></button><div class="pl-mini-prog"><i></i></div></div>`;
     L.hidden = false; L.classList.remove('mini');
     document.body.style.overflow = 'hidden';
@@ -559,6 +559,7 @@ const Player = (() => {
   function bindMini() {
     $('#plMini').onclick = () => setMini(true);
     $('#plPop').onclick = () => api.setCompact(true);
+    PopCtl.bind($('.pl-pop-top'), { onBack: () => api.setCompact(false), onClose: () => close() });
     $('#plMiniBig').onclick = e => { e.stopPropagation(); if (document.body.classList.contains('compact')) api.setCompact(false); else setMini(false); };
     $('#plMiniX').onclick = e => { e.stopPropagation(); close(); };
     $('#plMiniB10').onclick = e => { e.stopPropagation(); skip(-10); };
@@ -597,6 +598,7 @@ const Player = (() => {
   api.onCompact(m => {
     if (m.kind === 'audio') return; // the music / audiobook pop-out handles itself
     const on = m.on;
+    PopCtl.set(on ? m : null); if (!on) PopCtl.reset();
     document.body.classList.toggle('compact', on);
     if (!isOpen()) { if (on) api.setCompact(false); return; }
     if (on) setMini(true); else setMini(false);

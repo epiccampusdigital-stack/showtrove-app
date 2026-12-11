@@ -1613,3 +1613,40 @@ body.compact-audio .np-full, body.compact-audio .saver { display: none !importan
 .dj-tips { margin: 0 0 16px; padding: 16px 24px; border-radius: 16px; background: oklch(1 0 0 / .05); border: 1px solid oklch(1 0 0 / .08); }
 .dj-tips summary { cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px; }
 .dj-tips ol { margin: 16px 0 0 24px; padding: 0; display: grid; gap: 8px; color: oklch(1 0 0 / .78); line-height: 1.5; }
+
+/* ---- Pop-out window bar (video + music) ---- */
+.pop-tools { display: flex; align-items: center; gap: 8px; min-width: 0; -webkit-app-region: drag; }
+.pop-grip { flex: 1; min-width: 8px; height: 32px; -webkit-app-region: drag; }
+.pop-btn { -webkit-app-region: no-drag; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; min-width: 32px; padding: 0 12px; border: 0; border-radius: 999px; background: oklch(0 0 0 / .55); color: #fff; font: 600 13px/1 var(--font-body, inherit); cursor: pointer; box-shadow: inset 0 0 0 1px oklch(1 0 0 / .28); text-shadow: none; backdrop-filter: blur(10px); white-space: nowrap; }
+.pop-btn .ic { width: 16px; height: 16px; stroke-width: 2.4; flex: none; }
+.pop-btn em { font: 600 11px/1 var(--font-body, inherit); font-style: normal; opacity: .8; font-variant-numeric: tabular-nums; }
+.pop-btn:hover { background: oklch(0.3 0 0 / .85); }
+.pop-ico { padding: 0 8px; }
+.pop-ico.on { background: var(--accent, #A6FF00); color: #0B0B0B; box-shadow: none; }
+.pop-close:hover { background: oklch(0.6 0.2 25 / .92); }
+@media (max-width: 380px) { .pop-btn span { display: none; } .pop-btn { padding: 0 8px; } .pop-btn em { display: none; } }
+.pl-pop-top { display: none; }
+body.compact #playerLayer.mini .pl-pop-top { display: block; position: absolute; left: 0; right: 0; top: 0; z-index: 6; padding: 8px 8px 24px; background: linear-gradient(oklch(0 0 0 / .6), transparent); opacity: .92; transition: opacity 160ms; }
+body.compact #playerLayer.mini .pl-pop-top:hover { opacity: 1; }
+body.compact #playerLayer.mini #plMiniBig, body.compact #playerLayer.mini #plMiniX { display: none !important; }
+body.compact #playerLayer.mini .pl-drag { display: none; }
+.ap-pop .pop-tools { -webkit-app-region: drag; }
+.ap-top .ap-heart { margin: 0; flex: none; -webkit-app-region: no-drag; }
+.ap-top .ap-heart .ic { width: 22px; height: 22px; }
+
+/* ---- Now playing (full screen) fits any window size: the art gives way before it can cover the title or seek bar ---- */
+.np-full { overflow: hidden; }
+.npf-main { grid-template-rows: auto auto auto auto auto; align-content: center; overflow: hidden; }
+.npf-art { width: clamp(96px, calc(100vh - 400px), 440px); max-width: 100%; flex: none; }
+@media (max-height: 760px) { .np-full { padding-top: clamp(56px, 8vh, 72px); padding-bottom: 24px; } .npf-main { gap: 12px; } .npf-meta h2 { font-size: clamp(18px, 2.2vw, 26px); } .npf-meta p { font-size: 14px; } .np-ctrls.big .np-play { width: 56px; height: 56px; } .np-ctrls.big .icon-btn { width: 40px; height: 40px; } }
+@media (max-height: 600px) { .npf-extra { display: none; } .npf-art { width: clamp(72px, calc(100vh - 340px), 240px); } .npf-art { box-shadow: 0 16px 40px oklch(0 0 0 / .5); } }
+@media (max-height: 480px) { .npf-art { display: none; } .np-ctrls.big { gap: 12px; } }
+@media (max-width: 560px) { .np-full { padding-left: 16px; padding-right: 16px; } .np-ctrls.big { gap: 8px; } .npf-meta h2 { font-size: 18px; } }
+
+/* ---- Every window state: nothing is wider than the window, rows wrap instead of clipping ---- */
+html, body { max-width: 100vw; overflow-x: hidden; }
+.page-head { flex-wrap: wrap; row-gap: 8px; }
+.ph-actions { flex-wrap: wrap; }
+.toolbar { flex-wrap: wrap; row-gap: 8px; }
+@media (max-width: 720px) { .page { padding-left: 16px; padding-right: 16px; } .agrid { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); } .album-actions { flex-wrap: wrap; } }
+@media (max-width: 520px) { .np-bar { grid-template-columns: 44px 1fr auto; } .np-bar .np-right, .np-bar .np-center .np-seek { display: none; } .topbar { gap: 8px; } }
