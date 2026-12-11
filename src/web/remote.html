@@ -154,6 +154,7 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 18px;
   <symbol id="full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
   <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
   <symbol id="phone" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></symbol>
+  <symbol id="audio" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
   <symbol id="stop" viewBox="0 0 24 24"><rect class="fill" x="6" y="6" width="12" height="12" rx="2"/></symbol>
 </svg>
 
@@ -369,6 +370,7 @@ function paintRemote() {
   if (!volDrag) { const r = $('#rVol'); r.value = Math.round((n.muted ? 0 : n.volume) * 100); r.style.setProperty('--p', r.value + '%'); }
   const chips = [];
   if (n.kind === 'video') { chips.push(`<button class="chip" data-c="full">${ic('full')}Full screen</button>`); if (n.subs?.length) chips.push(`<button class="chip ${n.sub >= 0 ? 'on' : ''}" data-c="sub">${ic('cc')}${n.sub >= 0 ? 'Subtitles on' : 'Subtitles'}</button>`); }
+  if (n.kind === 'video') chips.push(`<button class="chip" data-c="audio">${ic('audio')}${n.audio > 1 ? esc(n.audioLabel || 'Audio') : 'Audio'}</button>`);
   if (n.kind === 'music') chips.push(`<button class="chip" data-c="prev">${ic('prev')}Previous</button>`);
   if (n.hasNext) chips.push(`<button class="chip" data-c="next">${ic('next')}${n.kind === 'video' ? 'Next episode' : 'Next'}</button>`);
   chips.push(`<button class="chip" data-c="stop">${ic('stop')}Stop</button>`);

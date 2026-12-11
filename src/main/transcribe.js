@@ -65,13 +65,18 @@ function createTranscriber({ store, tx, ffmpegPath, dataDir, appRoot, send, fetc
     models: Object.fromEntries(Object.entries(MODELS).map(([k, m]) => [k, { label: m.label, size: m.size, ready: hasModel(k) }])),
     jobs: jobs.map(j => ({ id: j.id, kind: j.kind, title: j.title, status: j.status, pct: j.pct || 0, error: j.error || null, translate: !!j.translate }))
   });
-  const emit = j => send('stt', { type: 'job', job: { id: j.id, kind: j.kind, title: j.title, status: j.status, pct: j.pct || 0, error: j.error || null, files: j.files }, state: state() });
+  const emit = j => send('stt', { type: 'job', job: { id: j.id, kind: j.kind, title: j.title, status: j.status, pct: j.pct || 0, error: j.error || null, files: j.files, section: j.section || null, doneFiles: j.doneFiles || [] }, state: state() });
 
   function enqueue(job) {
     const existing = jobs.find(j => j.id === job.id && (j.status === 'queued' || j.status === 'running'));
-    if (existing) { if (job.startAt != null) existing.startAt = job.startAt; return state(); }
+    if (existing) {
+      if (job.startAt != null) existing.startAt = job.startAt;
+      for (const f of (job.firstFile ? [job.firstFile] : [])) existing.priority = [f, ...(existing.priority || []).filter(x => x !== f)];
+      for (const f of job.files || []) if (!existing.files.includes(f)) existing.files.push(f);
+      return state();
+    }
     for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].id === job.id) jobs.splice(i, 1);
-    const j = { ...job, status: 'queued', pct: 0 };
+    const j = { ...job, status: 'queued', pct: 0, priority: job.firstFile ? [job.firstFile] : [] };
     // what you're watching right now goes first
     if (job.urgent) jobs.unshift(j); else jobs.push(j);
     emit(j);
@@ -106,31 +111,47 @@ function createTranscriber({ store, tx, ffmpegPath, dataDir, appRoot, send, fetc
     }
   }
 
+  /* A job is a list of sections (an audiobook's files, or the one video). Sections are done one at a time,
+     each one saved the moment it finishes: finished sections are skipped, the part you're listening to goes
+     first, and a single section can be done on its own. */
+  const nextSection = (j, doneFiles) => {
+    const pri = (j.priority || []).find(f => j.files.includes(f) && !doneFiles.has(f));
+    return pri || j.files.find(f => !doneFiles.has(f));
+  };
   async function runJob(j) {
     await fsp.mkdir(tmpDir, { recursive: true });
     await fsp.mkdir(outDir, { recursive: true });
-    // plan every step across all files first, so progress is honest
-    const plan = [];
-    for (const f of j.files) {
-      const dur = (await tx.probe(f).catch(() => null))?.duration || 0;
-      const n = Math.max(1, Math.ceil(dur / CHUNK));
-      let order = [...Array(n).keys()];
-      if (j.startAt && j.files.length === 1) { const s = Math.min(n - 1, Math.floor(j.startAt / CHUNK)); order = [...order.slice(s), ...order.slice(0, s)]; }
-      for (const i of order) plan.push({ file: f, i, dur });
-    }
-    const results = new Map(); // file -> { segments: [], done: Set }
-    for (const f of j.files) results.set(f, loadPartial(f, j));
-    const todo = plan.filter(p => !results.get(p.file).done.has(p.i));
-    let step = plan.length - todo.length;
-    for (const p of todo) {
+    const total = j.files.length, doneFiles = new Set();
+    j.doneFiles = [];
+    while (!cancelled.has(j.id)) {
+      const f = nextSection(j, doneFiles); if (!f) break;
+      j.section = { file: f, index: j.files.indexOf(f) + 1, total };
+      emit(j);
+      await doSection(f, j, doneFiles.size, total);
       if (cancelled.has(j.id)) return;
-      const segs = await transcribeChunk(p.file, p.i * CHUNK, j, frac => { j.pct = Math.round(((step + frac) / plan.length) * 100); emitThrottled(j); });
-      const r = results.get(p.file);
-      r.segments = r.segments.filter(s => s.s < p.i * CHUNK || s.s >= (p.i + 1) * CHUNK).concat(segs).sort((a, b) => a.s - b.s);
-      r.done.add(p.i);
+      doneFiles.add(f); j.doneFiles = [...doneFiles];
+      j.pct = Math.round((doneFiles.size / total) * 100);
+      send('stt', { type: 'section', id: j.id, kind: j.kind, file: f, done: doneFiles.size, total });
+      emit(j);
+    }
+  }
+  async function doSection(f, j, before, total) {
+    const r = loadPartial(f, j);
+    if (r.complete) return; // already transcribed: skip it without even probing
+    const dur = (await tx.probe(f).catch(() => null))?.duration || 0;
+    const n = Math.max(1, Math.ceil(dur / CHUNK));
+    let order = [...Array(n).keys()];
+    if (j.startAt && j.files.length === 1) { const st = Math.min(n - 1, Math.floor(j.startAt / CHUNK)); order = [...order.slice(st), ...order.slice(0, st)]; }
+    const todo = order.filter(i => !r.done.has(i));
+    let step = n - todo.length;
+    for (const i of todo) {
+      if (cancelled.has(j.id)) return;
+      const segs = await transcribeChunk(f, i * CHUNK, j, frac => { j.pct = Math.round(((before + (step + frac) / n) / total) * 100); emitThrottled(j); });
+      r.segments = r.segments.filter(x => x.s < i * CHUNK || x.s >= (i + 1) * CHUNK).concat(segs).sort((a, b) => a.s - b.s);
+      r.done.add(i);
       step++;
-      j.pct = Math.round((step / plan.length) * 100);
-      await save(p.file, j, r, Math.ceil(p.dur / CHUNK));
+      j.pct = Math.round(((before + step / n) / total) * 100);
+      await save(f, j, r, n);
       emit(j);
     }
   }
@@ -141,9 +162,9 @@ function createTranscriber({ store, tx, ffmpegPath, dataDir, appRoot, send, fetc
   function loadPartial(f, j) {
     try {
       const d = JSON.parse(fs.readFileSync(transcriptFile(f), 'utf8'));
-      if (d.translate === !!j.translate && d.model === quality()) return { segments: d.segments || [], done: new Set(d.chunks || []) };
+      if (d.translate === !!j.translate && d.model === quality()) return { segments: d.segments || [], done: new Set(d.chunks || []), complete: !!d.complete };
     } catch { /* none yet */ }
-    return { segments: [], done: new Set() };
+    return { segments: [], done: new Set(), complete: false };
   }
   async function save(f, j, r, totalChunks) {
     const complete = r.done.size >= totalChunks;

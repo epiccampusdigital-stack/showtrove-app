@@ -54,7 +54,9 @@ function registerProtocol() {
       if (kind === 'tx') {
         // converted stream for files the built-in player can't decode
         const file = dec(arg);
-        const s = tx.stream(file, { ss: +u.searchParams.get('ss') || 0, audio: +u.searchParams.get('a') || 0, mode: u.searchParams.get('m') === 'full' ? 'full' : 'audio' });
+        const q = u.searchParams, extArg = q.get('ext');
+        const s = tx.stream(file, { ss: +q.get('ss') || 0, audio: +q.get('a') || 0, mode: q.get('m') === 'full' ? 'full' : 'audio',
+          ext: extArg ? dec(extArg) : null, delay: Math.max(-10, Math.min(10, +q.get('d') || 0)), boost: q.get('dlg') === '1' });
         req.signal?.addEventListener?.('abort', s.kill);
         return new Response(s.body, { headers: { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store' } });
       }
@@ -205,6 +207,13 @@ ipcMain.handle('probe', async (_e, file) => {
   return info ? { ...info, canConvert: tx.available(), txBase: `cv://tx/${enc(file)}` } : { canConvert: false };
 });
 ipcMain.handle('stop-convert', () => tx.stopAll());
+// Extra audio for a video: dubs sitting next to it or in an "Audio" folder, or one the person picks
+ipcMain.handle('audio-externals', (_e, file) => tx.findExternalAudio(file).map(x => ({ ...x, enc: enc(x.path) })));
+ipcMain.handle('pick-audio-file', async (_e, file) => {
+  const r = await dialog.showOpenDialog(win, { title: 'Choose an audio file', defaultPath: path.dirname(file), filters: [{ name: 'Audio', extensions: [...tx.AUDIO_EXT].map(x => x.slice(1)).concat(['wav', 'ogg', 'mkv', 'mp4']) }], properties: ['openFile'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const p = r.filePaths[0]; return { path: p, label: path.basename(p), enc: enc(p) };
+});
 
 // Text subtitle tracks inside the video file (SRT/ASS in MKV, mov_text in MP4). Picture subs (PGS/VobSub) can't be drawn here.
 async function builtInSubs(file) {
@@ -287,9 +296,11 @@ ipcMain.handle('stt-start', (_e, o) => {
     const t = resolveTarget(item, o.s, o.e);
     return stt().enqueue({ id: 'v:' + t.file, kind: 'video', files: [t.file], title: t.label, translate: !!o.translate, lang: o.lang || 'auto', startAt: o.startAt || 0, urgent: !!o.urgent });
   }
-  const files = (o.files || []).filter(f => store.data.audio?.files?.[f]);
+  const all = (o.files || []).filter(f => store.data.audio?.files?.[f]);
+  const files = o.only?.length ? all.filter(f => o.only.includes(f)) : all; // one section, or the whole book
   if (!files.length) throw new Error('Book not found');
-  return stt().enqueue({ id: 'b:' + o.id, kind: 'book', files, title: o.title || 'Audiobook', lang: o.lang || 'auto' });
+  const one = o.only?.length === 1 ? ` · part ${all.indexOf(files[0]) + 1}` : '';
+  return stt().enqueue({ id: 'b:' + o.id, kind: 'book', files, title: (o.title || 'Audiobook') + one, lang: o.lang || 'auto', firstFile: o.firstFile && files.includes(o.firstFile) ? o.firstFile : null, urgent: !!o.only?.length });
 });
 ipcMain.handle('stt-transcript', (_e, files) => Object.fromEntries((files || []).map(f => [f, stt().transcript(f)?.segments || null])));
 ipcMain.handle('stt-has', (_e, files) => (files || []).map(f => { const t = stt().transcript(f); return t ? { complete: !!t.complete, n: t.segments.length } : null; }));
@@ -488,14 +499,16 @@ function setCompact(on, kind = 'video') {
     const saved = audio ? store.data.popoutAudio : store.data.popout;
     const wa = screen.getDisplayMatching(saved || win.getBounds()).workArea;
     const w = Math.round(Math.min(saved?.width || (audio ? 400 : 480), wa.width * 0.6));
-    const h = audio ? Math.round(Math.min(saved?.height || 240, wa.height * 0.7)) : Math.round(w * 9 / 16);
+    const h = audio ? Math.round(Math.min(saved?.height || 270, wa.height * 0.7)) : Math.round(w * 9 / 16);
     const x = saved ? Math.min(Math.max(saved.x, wa.x), wa.x + wa.width - w) : wa.x + wa.width - w - 24;
     const y = saved ? Math.min(Math.max(saved.y, wa.y), wa.y + wa.height - h) : wa.y + wa.height - h - 24;
-    win.setMinimumSize(audio ? 300 : 256, audio ? 160 : 144);
+    win.setMinimumSize(audio ? 300 : 256, audio ? 210 : 144);
     win.setBounds({ x, y, width: w, height: h });
     win.setAspectRatio(audio ? 0 : 16 / 9);
-    win.setAlwaysOnTop(true, 'floating');
+    win.setAlwaysOnTop(true, audio ? 'screen-saver' : 'floating');
     win.setVisibleOnAllWorkspaces?.(true);
+    // Music pop-out: frosted glass you can see through, always in front
+    if (audio && process.platform === 'win32') { try { win.setBackgroundColor('#00000000'); win.setBackgroundMaterial?.('acrylic'); } catch { /* older Windows */ } }
     win.setMaximizable(false);
     if (process.platform === 'win32') { try { win.setTitleBarOverlay({ color: '#00000000', symbolColor: '#00000000', height: 1 }); } catch { /* older Windows */ } }
     compact.kind = kind;
@@ -505,6 +518,7 @@ function setCompact(on, kind = 'video') {
     const was = compact.kind;
     win.setAlwaysOnTop(false);
     win.setVisibleOnAllWorkspaces?.(false);
+    if (process.platform === 'win32') { try { win.setBackgroundMaterial?.('none'); win.setBackgroundColor('#0b0b0f'); } catch { /* older Windows */ } }
     win.setAspectRatio(0);
     win.setMaximizable(true);
     win.setMinimumSize(640, 480);

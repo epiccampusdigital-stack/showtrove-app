@@ -6,6 +6,13 @@ const Player = (() => {
   let curSub = -1, subs = [];
   // Converted playback (ffmpeg): txs = { mode: 'audio'|'full', offset, audio } ; info = probe result
   let txs = null, info = null, resumed = false, seekPending = null;
+  // Sound choice for this video: which built-in track, or an extra audio file, plus sync delay and dialogue boost
+  let aud = { track: 0, ext: null, delay: 0, boost: false }, extAudio = [];
+  const LANG3 = { en: ['eng'], ja: ['jpn'], si: ['sin'], ta: ['tam'], hi: ['hin'], ko: ['kor'], zh: ['chi', 'zho'], es: ['spa'], fr: ['fre', 'fra'], de: ['ger', 'deu'], it: ['ita'], ru: ['rus'], pt: ['por'], ar: ['ara'], te: ['tel'], ml: ['mal'] };
+  const audKey = () => 'st-aud:' + (data?.file || '');
+  const saveAud = () => { try { localStorage.setItem(audKey(), JSON.stringify(aud)); } catch { /* ignore */ } };
+  const loadAud = () => { try { return JSON.parse(localStorage.getItem(audKey()) || 'null'); } catch { return null; } };
+  const audLabel = () => aud.ext ? (extAudio.find(x => x.enc === aud.ext)?.label || aud.extLabel || 'Extra audio') : (info?.audio?.[aud.track]?.label || `Track ${aud.track + 1}`);
   const T = () => (txs ? txs.offset : 0) + (v?.currentTime || 0);
   const D = () => txs ? (info?.duration || 0) : ((isFinite(v?.duration) && v.duration) || info?.duration || 0);
   function seekTo(t) {
@@ -15,9 +22,12 @@ const Player = (() => {
   function startTx(mode, at = T(), audio = txs ? txs.audio : 0) {
     if (!info?.canConvert) return false;
     txs = { mode, offset: at, audio };
+    aud.track = audio;
     spin(true);
     $('.pl-error')?.remove(); $('.pl-card')?.remove();
-    v.src = `${info.txBase}?m=${mode}&ss=${at.toFixed(2)}&a=${audio}`;
+    const rate = v.playbackRate;
+    v.addEventListener('loadedmetadata', () => { v.playbackRate = rate; }, { once: true });
+    v.src = `${info.txBase}?m=${mode}&ss=${at.toFixed(2)}&a=${audio}${aud.ext ? `&ext=${aud.ext}` : ''}${aud.delay ? `&d=${aud.delay}` : ''}${aud.boost ? '&dlg=1' : ''}`;
     loadSubs();
     v.play().catch(() => {});
     return true;
@@ -27,7 +37,8 @@ const Player = (() => {
 
   function open(d, c) {
     data = d; ctx = c; subs = d.subs || []; subOffset = 0; curSub = subs.length ? 0 : -1;
-    txs = null; info = null; resumed = false; seekPending = null;
+    txs = null; info = null; resumed = false; seekPending = null; extAudio = [];
+    aud = { track: 0, ext: null, delay: 0, boost: false };
     L = $('#playerLayer');
     L.innerHTML = `
       <video id="pv" preload="auto" crossorigin="anonymous"></video>
@@ -47,14 +58,14 @@ const Player = (() => {
           <span class="pl-spacer"></span>
           ${d.next ? `<button class="icon-btn" id="plNext" aria-label="Next episode (N)" title="Next episode">${icon('next')}</button>` : ''}
           <button class="icon-btn" id="plSubs" aria-label="Subtitles (S)" title="Subtitles">${icon('cc')}</button>
-          <button class="icon-btn" id="plAudio" aria-label="Audio and speed" title="Audio and speed">${icon('gauge')}</button>
+          <button class="icon-btn" id="plAudio" aria-label="Audio, speed and sync (A cycles tracks)" title="Audio, speed and sync (A cycles tracks)">${icon('audio')}</button>
           <button class="icon-btn" id="plPop" aria-label="Pop out (O)" title="Pop out: keep watching in a small window over your other apps (O)">${icon('popout')}</button>
           <button class="icon-btn" id="plMini" aria-label="Mini player (P)" title="Keep watching while you browse (P)">${icon('pip')}</button>
           <button class="icon-btn" id="plFull" aria-label="Full screen (F)">${icon('full')}</button>
         </div>
       </div>
       <div class="pl-drag" title="Drag to move"><i></i></div>
-      <div class="pl-mini-bar"><button class="icon-btn pl-cmp" id="plMiniB10" aria-label="Back 10 seconds">${icon('back10')}</button><button class="icon-btn" id="plMiniPlay" aria-label="Play or pause">${icon('pause')}</button><button class="icon-btn pl-cmp" id="plMiniF10" aria-label="Forward 10 seconds">${icon('fwd10')}</button><span class="pl-mini-t">${esc(d.title)}</span><button class="icon-btn" id="plMiniBig" aria-label="Back to Showtrove" title="Back to Showtrove">${icon('expand')}</button><button class="icon-btn" id="plMiniX" aria-label="Close player">${icon('x')}</button><div class="pl-mini-prog"><i></i></div></div>`;
+      <div class="pl-mini-bar"><button class="icon-btn pl-cmp" id="plMiniB10" aria-label="Back 10 seconds">${icon('back10')}</button><button class="icon-btn" id="plMiniPlay" aria-label="Play or pause">${icon('pause')}</button><button class="icon-btn pl-cmp" id="plMiniF10" aria-label="Forward 10 seconds">${icon('fwd10')}</button><span class="pl-mini-t">${esc(d.title)}</span><button class="icon-btn pl-lbl-btn" id="plMiniBig" aria-label="Back to Showtrove" title="Back to Showtrove">${icon('left')}<span class="pl-lbl">Back</span></button><button class="icon-btn pl-lbl-btn" id="plMiniX" aria-label="Close player" title="Close player">${icon('x')}<span class="pl-lbl">Close</span></button><div class="pl-mini-prog"><i></i></div></div>`;
     L.hidden = false; L.classList.remove('mini');
     document.body.style.overflow = 'hidden';
     v = $('#pv');
@@ -64,9 +75,23 @@ const Player = (() => {
     v.src = d.src;
     loadSubs();
     // Look inside the file: formats Chromium can't play get converted right away (no silent first seconds)
-    api.probe(d.file).then(p => {
+    api.audioExternals(d.file).then(x => { extAudio = x || []; }).catch(() => {});
+    api.probe(d.file).then(async p => {
       info = p;
       if (!p?.canConvert || txs || !isOpen()) return;
+      // Remembered choice for this movie or show, else your preferred language
+      const saved = loadAud();
+      if (saved) aud = { track: 0, ext: null, delay: 0, boost: false, ...saved };
+      else if (p.audio?.length > 1) {
+        const prefs = String(S.settings?.audioLanguages || '').split(',').map(x => x.trim()).filter(Boolean);
+        for (const pr of prefs) { const i = p.audio.findIndex(a => (LANG3[pr] || [pr]).includes(a.lang)); if (i >= 0) { aud.track = i; break; } }
+      }
+      if (aud.ext && !(await api.audioExternals(d.file).then(x => { extAudio = x || []; return extAudio; }).catch(() => [])).some(x => x.enc === aud.ext) && !aud.extPicked) aud.ext = null;
+      if (aud.track || aud.ext || aud.delay || aud.boost) {
+        if (aud.track >= (p.audio?.length || 1)) aud.track = 0;
+        osd(`Audio: ${audLabel()}`, 2500);
+        return startTx(p.video && !p.videoOk && p.video.codec !== 'hevc' ? 'full' : 'audio', resumed ? T() : d.start || 0, aud.track);
+      }
       if (p.video && !p.videoOk && p.video.codec !== 'hevc') { osd('Converting this video so it plays here…', 3000); startTx('full', resumed ? T() : d.start || 0); }
       else if (!p.audioOk) { osd(`Converting ${p.audio[0]?.codec?.toUpperCase() || ''} sound…`, 2500); startTx('audio', resumed ? T() : d.start || 0); }
     }).catch(() => {});
@@ -228,14 +253,60 @@ const Player = (() => {
       if (b.dataset.z) sizeSubs(+b.dataset.z);
     };
   }
+  /* ---------- Audio: switch track, extra audio file, sync, dialogue boost ---------- */
+  const canSwitch = () => !!info?.canConvert;
+  const audioChoices = () => [
+    ...(info?.audio || []).map(t => ({ key: 't' + t.index, track: t.index, label: t.label || `Track ${t.index + 1}`, on: !aud.ext && aud.track === t.index })),
+    ...extAudio.map(x => ({ key: 'x' + x.enc, ext: x.enc, label: x.label, on: aud.ext === x.enc }))
+  ];
+  function setAudio(c) {
+    if (!canSwitch()) return osd('Switching audio needs the converter, which isn\'t available here', 3000);
+    const at = T();
+    if (c.ext) { aud.ext = c.ext; aud.extPicked = !!c.picked; aud.extLabel = c.label; } else { aud.ext = null; aud.track = c.track; }
+    saveAud(); osd(`Audio: ${c.label}`, 2200);
+    startTx(txs ? txs.mode : 'audio', at, aud.track);
+  }
+  function cycleAudio() {
+    const list = audioChoices();
+    if (list.length < 2) return osd(canSwitch() ? 'Only one audio track in this file' : 'No other audio tracks', 2200);
+    const i = list.findIndex(c => c.on);
+    setAudio(list[(i + 1) % list.length]);
+  }
+  let audT = 0;
+  function shiftAudio(d) {
+    if (!canSwitch()) return osd('Audio sync needs the converter, which isn\'t available here', 2500);
+    aud.delay = Math.max(-5, Math.min(5, Math.round((aud.delay + d) * 1000) / 1000)); saveAud();
+    osd(`Audio ${aud.delay === 0 ? 'in sync' : (aud.delay > 0 ? 'delayed ' : 'earlier ') + Math.abs(Math.round(aud.delay * 1000)) + ' ms'}`, 1800);
+    clearTimeout(audT); audT = setTimeout(() => startTx(txs ? txs.mode : 'audio', T(), aud.track), 450);
+    if (menu?.dataset.kind === 'audio') { const o = $('[data-aout]', menu); if (o) o.textContent = fmtAd(); }
+  }
+  const fmtAd = () => `${aud.delay > 0 ? '+' : ''}${Math.round(aud.delay * 1000)} ms`;
+  function toggleBoost() {
+    if (!canSwitch()) return osd('Dialogue boost needs the converter, which isn\'t available here', 3000);
+    aud.boost = !aud.boost; saveAud(); osd(`Dialogue boost ${aud.boost ? 'on' : 'off'}`, 1800);
+    startTx(txs ? txs.mode : 'audio', T(), aud.track);
+  }
+  async function loadAudioFile() {
+    closeMenu();
+    const f = await api.pickAudioFile(data.file).catch(() => null); if (!f) return;
+    if (!extAudio.some(x => x.enc === f.enc)) extAudio.push(f);
+    setAudio({ ext: f.enc, label: f.label, picked: true });
+  }
   function audioMenu() {
-    const native = !txs && v.audioTracks && v.audioTracks.length > 1;
+    const nativeOnly = !canSwitch();
+    const native = nativeOnly && v.audioTracks && v.audioTracks.length > 1;
     const at = native ? [...v.audioTracks] : [];
-    const ft = !native && info?.audio?.length > 1 && info.canConvert ? info.audio : [];
+    const list = nativeOnly ? [] : audioChoices();
     const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2];
     openMenu('audio', `
-      ${at.length > 1 ? `<h4>Audio</h4>${at.map((t, i) => `<button class="opt ${t.enabled ? 'sel' : ''}" data-at="${i}">${icon('check')}${esc(t.label || t.language || 'Track ' + (i + 1))}</button>`).join('')}` : ''}
-      ${ft.length ? `<h4>Audio</h4>${ft.map(t => `<button class="opt ${(txs ? txs.audio : 0) === t.index ? 'sel' : ''}" data-ft="${t.index}">${icon('check')}${esc(t.label || 'Track ' + (t.index + 1))}</button>`).join('')}` : ''}
+      <h4>Audio</h4>
+      ${at.map((t, i) => `<button class="opt ${t.enabled ? 'sel' : ''}" data-at="${i}">${icon('check')}${esc(t.label || t.language || 'Track ' + (i + 1))}</button>`).join('')}
+      ${list.map(c => `<button class="opt ${c.on ? 'sel' : ''}" data-c="${esc(c.key)}">${icon('check')}<span>${esc(c.label)}</span></button>`).join('')}
+      ${(nativeOnly ? at.length : list.length) < 2 ? `<p class="opt-hint">Only one audio track in this file.</p>` : ''}
+      ${nativeOnly ? '' : `<button class="opt" data-a="audfile">${icon('folder')}Load audio from file…</button>`}
+      ${(nativeOnly ? at.length : list.length) < 2 ? `<p class="opt-hint">No dub? Make English subtitles from the original sound, or load an audio file above.</p><button class="opt" data-a="aisubs">${icon('sparkle')}Make English subtitles from the audio</button>` : ''}
+      ${nativeOnly ? '' : `<div class="stepper"><span>Sync (&lt; &gt;)</span><div><button data-ad="-0.05" aria-label="Sound earlier">−</button><output class="num" data-aout>${fmtAd()}</output><button data-ad="0.05" aria-label="Sound later">+</button></div></div>
+      <button class="opt ${aud.boost ? 'sel' : ''}" data-a="dlg">${icon('check')}<span>Dialogue boost <small>(louder speech, quieter explosions)</small></span></button>`}
       <h4>Speed</h4>${speeds.map(s => `<button class="opt ${v.playbackRate === s ? 'sel' : ''}" data-sp="${s}">${icon('check')}<span class="num">${s === 1 ? 'Normal' : s + '×'}</span></button>`).join('')}
       ${ctx?.item?.type === 'tv' ? `<h4>Skip intro for this show</h4>
         ${T() < 900 ? `<button class="opt" data-intro="end">${icon('skip')}The intro ends here (${fmtTime(T())})</button>` : ''}
@@ -246,7 +317,11 @@ const Player = (() => {
       e.stopPropagation();
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.at) { at.forEach((t, i) => { t.enabled = i === +b.dataset.at; }); audioMenu(); }
-      if (b.dataset.ft !== undefined) { closeMenu(); osd('Switching audio…'); startTx(txs ? txs.mode : 'audio', T(), +b.dataset.ft); }
+      if (b.dataset.c) { const c = list.find(x => x.key === b.dataset.c); if (c) { closeMenu(); setAudio(c); } }
+      if (b.dataset.ad) shiftAudio(+b.dataset.ad);
+      if (b.dataset.a === 'audfile') loadAudioFile();
+      if (b.dataset.a === 'dlg') { closeMenu(); toggleBoost(); }
+      if (b.dataset.a === 'aisubs') { closeMenu(); startAi(true); }
       if (b.dataset.sp) { v.playbackRate = +b.dataset.sp; osd(`Speed ${v.playbackRate}×`); audioMenu(); }
       if (b.dataset.ext) { closeMenu(); handOff(); }
       if (b.dataset.intro === 'end') {
@@ -360,6 +435,7 @@ const Player = (() => {
       f: () => api.toggleFullscreen(),
       p: () => setMini(true),
       o: () => api.setCompact(true),
+      a: cycleAudio, '<': () => shiftAudio(-0.05), '>': () => shiftAudio(0.05),
       s: () => { const n = curSub + 1 >= subs.length ? -1 : curSub + 1; selectSub(n); osd(n < 0 ? 'Subtitles off' : subs[n].label); },
       ',': () => shiftSubs(-0.1), '.': () => shiftSubs(0.1),
       '[': () => { v.playbackRate = Math.max(0.25, +(v.playbackRate - 0.1).toFixed(2)); osd(`Speed ${v.playbackRate}×`); },
@@ -515,7 +591,7 @@ const Player = (() => {
     if (!isOpen() || !v) return null;
     const it = ctx?.item, m = it?.meta || {};
     return { kind: 'video', title: data.title, pos: T(), dur: D(), paused: v.paused, volume: v.volume, muted: v.muted,
-      art: m.backdrop || m.poster || null, logo: m.logo || null, hasNext: !!data.next, subs: subs.map(s => s.label), sub: curSub, id: ctx?.id };
+      art: m.backdrop || m.poster || null, logo: m.logo || null, hasNext: !!data.next, subs: subs.map(s => s.label), sub: curSub, id: ctx?.id, audio: (info?.audio?.length || 0) + extAudio.length, audioLabel: audLabel() };
   }
   function remote(c) {
     if (!isOpen()) return;
@@ -527,6 +603,7 @@ const Player = (() => {
     else if (c.cmd === 'next' && data.next) playNext();
     else if (c.cmd === 'stop') close();
     else if (c.cmd === 'full') { if (isMini()) setMini(false); api.toggleFullscreen(); }
+    else if (c.cmd === 'audio') cycleAudio();
     else if (c.cmd === 'sub') { selectSub(+c.i); osd(+c.i < 0 ? 'Subtitles off' : subs[+c.i]?.label || ''); }
   }
   return { open, close, isOpen, isMini, setMini, state, remote };

@@ -40,7 +40,7 @@ class Store {
   get userSettings() {
     return {
       tmdbKey: '', omdbKey: '', fanartKey: '', subdlKey: '', opensubtitlesKey: '', opensubtitlesUser: '', opensubtitlesPass: '',
-      subtitleLanguages: 'en', autoSubtitles: true,
+      subtitleLanguages: 'en', autoSubtitles: true, audioLanguages: '',
       region: (() => { try { return require('electron').app.getLocaleCountryCode() || 'US'; } catch { return 'US'; } })(),
       screensaverMinutes: 5, spoilerShield: false, aiQuality: 'fast', aiAutoSubs: false, popOutOnMinimize: true,
       autoHideAdult: true, startView: 'home', heroAutoplay: true, heroSpeed: 9, reduceMotion: false, autoNext: true,

@@ -1038,6 +1038,8 @@ function openSettings(tab = 'general') {
             <option value="ask" ${sel('ask', s.defaultPlayer)}>Ask me which player each time</option>
             ${pl.map(p => `<option value="${p.id}" ${sel(p.id, s.defaultPlayer)}>Always use ${esc(p.name)}</option>`).join('')}
           </select></label>
+          <label class="field"><span>Preferred audio language, in order</span><input class="input" id="sAudLangs" value="${esc(s.audioLanguages || '')}" placeholder="ja, en" spellcheck="false">
+            <small>Picked automatically when a video has several audio tracks. Two-letter codes, e.g. <b>ja, en</b> for Japanese, then English. Leave empty to use the file's own default. Your choice for a movie or show is remembered.</small></label>
           ${tog('sAutoNext', s.autoNext, 'Play the next episode automatically', 'Starts after an 8-second countdown in the built-in player')}
           ${tog('sPopMin', s.popOutOnMinimize !== false, 'Pop out when I minimise', 'Keep watching in a small window over your other apps. You can also press O, or the pop-out button in the player')}
         </section>
@@ -1183,7 +1185,7 @@ function openSettings(tab = 'general') {
       reduceMotion: $('#sReduce').checked, spoilerShield: $('#sSpoil').checked, aiAutoSubs: $('#sAiAuto').checked, aiQuality: $('#sAiQ').value, metadataLanguage: $('#sMetaLang').value, autoNext: $('#sAutoNext').checked, popOutOnMinimize: $('#sPopMin').checked,
       tmdbKey: tm, omdbKey: $('#sOmdb').value.trim(), fanartKey: $('#sFanart').value.trim(), subdlKey: $('#sSubdl').value.trim(),
       opensubtitlesKey: $('#sOsKey').value.trim(), opensubtitlesUser: $('#sOsUser').value.trim(), opensubtitlesPass: $('#sOsPass').value,
-      subtitleLanguages: $('#sLangs').value.toLowerCase().replace(/[^a-z,-]/g, '') || 'en', autoSubtitles: $('#sAutoSub').checked,
+      audioLanguages: $('#sAudLangs').value.toLowerCase().replace(/[^a-z,]/g, ''), subtitleLanguages: $('#sLangs').value.toLowerCase().replace(/[^a-z,-]/g, '') || 'en', autoSubtitles: $('#sAutoSub').checked,
       defaultPlayer: $('#sPlayer').value, kmplayerPath: $('#sKmp').value.trim(), vlcPath: $('#sVlc').value.trim(), customPlayerPath: $('#sCustom').value.trim()
     });
     applyState(st); closeModal(); toast('Settings saved', 'ok');

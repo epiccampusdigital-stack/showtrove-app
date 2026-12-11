@@ -71,6 +71,8 @@ contextBridge.exposeInMainWorld('api', {
   plexLogin: () => ipcRenderer.invoke('plex-login'),
   plexImport: (i) => ipcRenderer.invoke('plex-import', i),
   onPlexProgress: on('plex-progress'),
+  audioExternals: (f) => ipcRenderer.invoke('audio-externals', f),
+  pickAudioFile: (f) => ipcRenderer.invoke('pick-audio-file', f),
   sttState: () => ipcRenderer.invoke('stt-state'),
   sttModel: (q) => ipcRenderer.invoke('stt-model', q),
   sttStart: (o) => ipcRenderer.invoke('stt-start', o),

@@ -92,20 +92,48 @@ function extractSub(file, index, cacheDir) {
   return p;
 }
 
+const AUDIO_EXT = new Set(['.mka', '.ac3', '.eac3', '.dts', '.aac', '.m4a', '.mp3', '.flac', '.opus']);
+// Extra audio files for a video: same name, next to it or in an "Audio" subfolder
+function findExternalAudio(file) {
+  const fs = require('fs'), path = require('path');
+  const dir = path.dirname(file), base = path.parse(file).name.toLowerCase();
+  const out = [];
+  for (const d of [dir, path.join(dir, 'Audio'), path.join(dir, 'audio'), path.join(dir, 'Audios')]) {
+    let names = []; try { names = fs.readdirSync(d); } catch { continue; }
+    for (const n of names) {
+      const e = path.extname(n).toLowerCase(); if (!AUDIO_EXT.has(e)) continue;
+      if (!path.parse(n).name.toLowerCase().startsWith(base)) continue;
+      const rest = path.parse(n).name.slice(base.length).replace(/^[.\s_-]+/, '');
+      out.push({ path: path.join(d, n), label: [rest || 'Extra audio', e.slice(1).toUpperCase(), 'file'].join(' · ') });
+    }
+  }
+  return out;
+}
+
 const LANGS = { eng: 'English', sin: 'Sinhala', tam: 'Tamil', hin: 'Hindi', jpn: 'Japanese', kor: 'Korean', chi: 'Chinese', zho: 'Chinese', spa: 'Spanish', fre: 'French', fra: 'French', ger: 'German', deu: 'German', ita: 'Italian', rus: 'Russian', por: 'Portuguese', ara: 'Arabic', tel: 'Telugu', mal: 'Malayalam', und: '' };
 const langName = c => (c && LANGS[c] !== undefined ? LANGS[c] : c || '');
 
 let current = null; // one conversion at a time per screen: a new seek replaces the old stream
 const slots = {};
-function stream(file, { ss = 0, audio = 0, mode = 'audio', slot = 'local', maxWidth = 1920 } = {}) {
+function stream(file, { ss = 0, audio = 0, mode = 'audio', slot = 'local', maxWidth = 1920, ext = null, delay = 0, boost = false } = {}) {
   if (!ffmpegPath) throw new Error('Converter not available');
   if (slot === 'local' && current) { try { current.kill('SIGKILL'); } catch { /* gone */ } }
   if (slot !== 'local' && slots[slot]) { try { slots[slot].kill('SIGKILL'); } catch { /* gone */ } }
   const args = ['-hide_banner', '-loglevel', 'error', '-nostdin'];
+  // Picture comes from input 0. Sound comes from input 1 when it is an extra audio file.
   if (ss > 0) args.push('-ss', String(ss));
-  args.push('-i', file, '-map', '0:v:0?', '-map', `0:a:${audio}?`, '-sn', '-dn');
+  args.push('-i', file);
+  if (ext) { if (ss > 0) args.push('-ss', String(ss)); args.push('-i', ext); }
+  args.push('-map', '0:v:0?', '-map', ext ? '1:a:0?' : `0:a:${audio}?`, '-sn', '-dn');
   if (mode === 'full') args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-vf', `scale='min(${maxWidth},iw)':-2`, '-g', '96');
   else args.push('-c:v', 'copy');
+  // Sound filters: a sync shift (late sound: delay=-0.2 plays it earlier, early sound: delay=+0.2 holds it back)
+  // and Dialogue boost: lift quiet speech, tame loud effects (compress the dynamics, then make up the gain)
+  const af = [];
+  if (delay > 0) af.push(`adelay=${Math.round(delay * 1000)}:all=1`);
+  else if (delay < 0) af.push(`atrim=start=${(-delay).toFixed(3)}`, 'asetpts=PTS-STARTPTS');
+  if (boost) af.push('acompressor=threshold=0.06:ratio=5:attack=8:release=250:makeup=5', 'alimiter=limit=0.95');
+  if (af.length) args.push('-af', af.join(','));
   args.push('-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', 'pipe:1');
   const proc = spawn(ffmpegPath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   proc.stderr.on('data', d => console.log('[ffmpeg]', String(d).trim().slice(0, 300)));
@@ -117,4 +145,4 @@ function stopAll() { if (current) { try { current.kill('SIGKILL'); } catch { /* 
 
 function stopSlot(slot) { if (slots[slot]) { try { slots[slot].kill('SIGKILL'); } catch { /* gone */ } delete slots[slot]; } }
 
-module.exports = { available, probe, stream, stopAll, stopSlot, extractSub, langName, get ffmpegPath() { return ffmpegPath; } };
+module.exports = { available, probe, stream, findExternalAudio, AUDIO_EXT, stopAll, stopSlot, extractSub, langName, get ffmpegPath() { return ffmpegPath; } };
