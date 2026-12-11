@@ -2,7 +2,7 @@
    an auto-mixer that beat-matches and blends, and a tracklist you can save once you approve a mix. */
 /* global $, $$, esc, icon, img, html, fmtTime, hueOf, toast, api, S, A, AP, Player, findAlbum, rerender, artHtml, shuffleArr */
 
-const DJ = { tab: 'playlists', playlist: null, set: null, draft: null, swapAt: null, analysis: { done: 0, total: 0 } };
+const DJ = { mixOn: (() => { try { return localStorage.getItem('st-mixon') === '1'; } catch { return false; } })(), setMix(v) { DJ.mixOn = !!v; try { localStorage.setItem('st-mixon', v ? '1' : '0'); } catch { /* ignore */ } }, tab: 'playlists', playlist: null, set: null, draft: null, swapAt: null, analysis: { done: 0, total: 0 } };
 
 /* ================= Song facts ================= */
 const ROLE = t => (/\b(intro)\b/i.test(t.title || '') ? 'intro' : /\b(outro)\b/i.test(t.title || '') ? 'outro' : null);
@@ -171,33 +171,44 @@ function planMix(list) {
     const dur = f.dur || t.duration || 0;
     const start = i === 0 ? 0 : (steps[i - 1].nextIn || 0);
     const rate = i === 0 ? 1 : steps[i - 1].rateB;
-    let out = dur, len = 0, nextIn = 0, rateB = 1, beatmatch = false, kind = 'end';
-    if (nx && f.bpm && fn?.bpm) {
-      const r = f.bpm / fn.bpm;
-      beatmatch = Math.abs(1 - r) <= 0.08;
-      rateB = beatmatch ? r : 1;
-      const bar = 240 / f.bpm;
-      nextIn = fn.beat0 || 0;
-      const outroLen = f.hasOutro ? dur - f.outroStart : 0;
-      const introLen = fn.hasIntro ? (fn.introEnd - nextIn) / rateB : 0;
+    let out = dur, len = 0, nextIn = 0, rateB = 1, beatmatch = false, kind = 'end', echo = false, tip = '';
+    if (nx) {
+      nextIn = fn?.beat0 || 0;
+      const km = keyMatch(f.camelot, fn?.camelot);
+      // tempo: meet at the closest of normal, double or half time (70 BPM into 140 still locks)
+      let r = 1;
+      if (f.bpm && fn?.bpm) {
+        r = [f.bpm / fn.bpm, (f.bpm * 2) / fn.bpm, f.bpm / (fn.bpm * 2)].sort((a, b) => Math.abs(1 - a) - Math.abs(1 - b))[0];
+        beatmatch = Math.abs(1 - r) <= 0.08;
+      }
       if (beatmatch) {
+        rateB = r;
+        const bar = 240 / f.bpm;
+        const outroLen = f.hasOutro ? dur - f.outroStart : 0;
+        const introLen = fn.hasIntro ? (fn.introEnd - nextIn) / rateB : 0;
         let bars = 16;
         if (outroLen) bars = Math.min(32, Math.max(8, Math.floor(outroLen / bar)));
         if (introLen) bars = Math.min(bars, Math.max(8, Math.floor(introLen / bar)));
         if (!outroLen && !introLen) bars = 8;
+        if (km.score < 0.4) bars = Math.min(bars, 8);            // clashing keys: keep the overlap short
+        bars = Math.max(8, Math.floor(bars / 4) * 4);            // whole phrases
         len = bars * bar;
         out = f.hasOutro ? f.outroStart : dur - len - bar;
-        // land the blend on a bar line of the outgoing song
-        out = f.beat0 + Math.round((out - f.beat0) / bar) * bar;
+        // land the blend on a phrase (4 bars) of the outgoing song so both songs change section together
+        const ph = 4 * bar;
+        out = f.beat0 + Math.round((out - f.beat0) / ph) * ph;
         kind = 'blend';
+        tip = km.score < 0.4 ? 'Keys clash, so the blend is short with a quick bass swap' : `${bars} bars, bass swaps at the halfway point`;
       } else {
-        len = Math.min(10, dur * 0.1);
-        out = (f.hasOutro ? Math.min(f.outroStart + 8 * bar, dur - len) : dur - len - 2);
-        kind = 'fade';
+        // no tempo lock (unmeasured song or very different tempos): a clean DJ-style fade with a filter sweep and an echo tail
+        len = Math.max(5, Math.min(12, dur * 0.05));
+        out = f.hasOutro ? Math.min(f.outroStart + (f.bpm ? 8 * 240 / f.bpm : 8), dur - len) : dur - len - 1.5;
+        kind = 'fade'; echo = true;
+        tip = f.bpm && fn?.bpm ? 'Tempos are too far apart to lock, so it filters out with an echo' : 'Song not measured yet, so it fades with an echo';
       }
-      out = Math.max(start + 30, Math.min(out, dur - len));
+      out = Math.max(start + Math.min(30, dur * 0.5), Math.min(out, dur - len));
     }
-    steps.push({ t, i, at: T, start, rate, out, len, nextIn, rateB, beatmatch, kind, bpm: f.bpm, key: f.camelot });
+    steps.push({ t, i, at: T, start, rate, out, len, nextIn, rateB, beatmatch, kind, echo, tip, bpm: f.bpm, key: f.camelot });
     T += (out - start) / (rate || 1);
   }
   const last = steps[steps.length - 1];
@@ -224,6 +235,16 @@ function m3uText(name, list) {
 }
 
 /* ================= Views ================= */
+const TIPS = [
+  ['Start with the key', 'Use the key chips. Same number, or one step either way on the Camelot wheel (8A → 9A, 8A → 7A), always sounds good. 8A → 8B swaps minor for major. Jumps of 2+ clash, so keep those blends short.'],
+  ['Match the tempo before the blend', 'Songs within about 6 BPM blend cleanly. Showtrove nudges the incoming song to the outgoing tempo, then eases it back to its natural speed. Half or double time also locks (70 → 140 BPM).'],
+  ['Blend on the phrase, not the beat', 'Bring the new song in where the old one starts a new section: every 8 or 16 bars. Showtrove lines blends up with the bar and phrase grid, and you can nudge a blend with the next button.'],
+  ['Swap the bass, never stack it', 'Two basslines at once turn to mud. During a blend the outgoing bass drops out halfway while the new bass comes in. That is the single trick that makes a mix sound pro.'],
+  ['Let the new song earn its entrance', 'The incoming song starts filtered thin and opens up as it takes over. Songs that begin with a quiet intro blend longest. Hard drops are best for a quick cut.'],
+  ['When tempos or keys fight, do not blend: filter and echo out', 'Far-apart tempos use a fade with a high-pass sweep and an echo tail. It hides the gap the way a DJ does with a filter and an echo throw.'],
+  ['Shape the night with energy', 'Build, peak, cool down. Use the energy dots and the Build vibe when making a set, and put your intro and outro tracks at the ends.']
+];
+const tipsHtml = () => `<details class="dj-tips"><summary>${icon('sparkle')}DJ tips: the easiest way to mix</summary><ol>${TIPS.map(([h, b]) => `<li><b>${h}.</b> ${b}</li>`).join('')}</ol></details>`;
 function djHtml(tab) {
   const note = DJ.analysis.total ? `<div class="scan-note"><span class="pl-spinner on"></span>Finding tempo and key… ${DJ.analysis.done} of ${DJ.analysis.total}</div>` : '';
   if (DJ.set) return note + setPageHtml();
@@ -231,7 +252,7 @@ function djHtml(tab) {
   if (tab === 'playlists') {
     const pls = folderPlaylists();
     const saved = A.sets || [];
-    return `${note}
+    return `${note}${tipsHtml()}
       ${saved.length ? `<h2 class="row-title grid-title" style="margin-top:6px">Your sets</h2><div class="agrid">${saved.map((s, i) => {
         const tr = s.tracks.map(p => A.tracks.find(t => t.path === p)).filter(Boolean);
         return `<button class="acard" data-openset="${esc(s.id)}" style="--i:${i}"><span class="aart">${mosaic([...new Set(tr.map(t => t.cover).filter(Boolean))].slice(0, 4), s.name)}${s.approved ? `<span class="set-ok">${icon('check')}Approved</span>` : ''}</span><b>${esc(s.name)}</b><small>${tr.length} tracks · ${clock(planMix(tr).total)}</small></button>`;
@@ -245,7 +266,7 @@ function djHtml(tab) {
   const pls = folderPlaylists();
   const d = DJ.form ||= { source: 'all', minutes: 60, vibe: 'build' };
   const analysed = A.tracks.filter(t => t.kind !== 'books' && F(t).bpm).length;
-  return `${note}<div class="dj-builder">
+  return `${note}${tipsHtml()}<div class="dj-builder">
     <div class="djb-hero"><span class="djb-ico">${icon('sparkle')}</span><div><h2>Build a set</h2><p class="hint">Showtrove orders your songs so they flow: matching keys, close tempos and the energy you want. Then it can mix them for you.</p></div></div>
     ${analysed < 2 ? `<p class="hint">Showtrove is still measuring your songs. Sets appear as soon as a few are done.</p>` : `
     <div class="djb-grid">
@@ -273,7 +294,7 @@ function playlistPageHtml(p) {
     <div class="album-hero"><div class="album-cover ${p.liked ? 'likes-art' : ''}">${p.liked ? icon('heart') : mosaic(p.covers, p.name)}</div>
       <div class="album-info"><small class="kicker">${p.liked ? 'Your likes' : 'Folder playlist'}</small><h1>${esc(p.name)}</h1>
         <p class="hint">${[`${p.tracks.length} songs`, fmtLen(p.duration), bpmRange(p.tracks)].filter(Boolean).join(' · ')}</p>
-        <div class="album-actions"><button class="btn primary" data-plplay>${icon('play')}Play</button><button class="btn ghost" data-plmix>${icon('shuffle')}Auto-mix</button><button class="btn ghost" data-plset>${icon('sparkle')}Make a set from this</button>${p.liked ? `<button class="btn ghost" data-copylikes>${icon('folder')}Copy to a folder</button>` : ''}</div></div></div>
+        <div class="album-actions"><button class="btn primary" data-plplay>${icon('play')}Play</button><button class="btn ghost" data-plmix title="Plays the playlist in this order and blends every song into the next">${icon('sparkle')}Play mixed</button><button class="btn ghost" data-plset>${icon('sparkle')}Make a set from this</button>${p.liked ? `<button class="btn ghost" data-copylikes>${icon('folder')}Copy to a folder</button>` : ''}</div></div></div>
     ${p.liked && !p.tracks.length ? `<div class="empty-sm">${icon('heart')}<b>No liked songs yet</b><p class="hint">Tap the heart on any song, or on the player while it plays.</p></div>` : ''}
     <div class="dj-list">${p.tracks.map((t, i) => songRow(t, i)).join('')}</div></div>`;
 }
@@ -287,7 +308,7 @@ function setPageHtml() {
     if (nx) {
       const km = keyMatch(F(t).camelot, F(nx).camelot);
       const bars = st.kind === 'blend' ? Math.round(st.len / (240 / F(t).bpm)) : 0;
-      link = `<div class="dj-link ${km.score >= 0.85 ? 'good' : km.score >= 0.5 ? 'ok' : 'bad'}"><i></i><span>${F(t).camelot || '?'} → ${F(nx).camelot || '?'} · ${esc(km.label)} · ${Math.round(F(t).bpm)} → ${Math.round(F(nx).bpm)} BPM · ${st.kind === 'blend' ? `${bars}-bar blend` : 'quick fade'} at ${fmtTime(st.out)}</span></div>`;
+      link = `<div class="dj-link ${km.score >= 0.85 ? 'good' : km.score >= 0.5 ? 'ok' : 'bad'}"><i></i><span>${F(t).camelot || '?'} → ${F(nx).camelot || '?'} · ${esc(km.label)} · ${Math.round(F(t).bpm)} → ${Math.round(F(nx).bpm)} BPM · ${st.tip ? esc(st.tip) + ' · ' : ''}${st.kind === 'blend' ? `${bars}-bar blend` : 'quick fade'} at ${fmtTime(st.out)}</span></div>`;
     }
     const tools = `<span class="dj-tools"><button class="icon-btn" data-up="${i}" aria-label="Move up" ${i === 0 ? 'disabled' : ''}>${icon('up')}</button><button class="icon-btn" data-down="${i}" aria-label="Move down" ${i === list.length - 1 ? 'disabled' : ''}>${icon('down')}</button><button class="icon-btn" data-swap="${i}" aria-label="Swap for another song" title="Swap">${icon('refresh')}</button><button class="icon-btn" data-rm="${i}" aria-label="Remove">${icon('x')}</button></span>`;
     return `<div class="dj-step"><span class="dj-at num">${clock(st.at)}</span>${songRow(t, i, tools)}${DJ.swapAt === i ? swapHtml(list, i) : ''}${link}</div>`;
@@ -340,7 +361,7 @@ function bindDJ(main) {
     if (!r.copied && !r.skipped) return toast('Like some songs first');
     toastAction(`Copied ${r.copied} song${r.copied === 1 ? '' : 's'} to “Showtrove Likes”${r.skipped ? ` (${r.skipped} already there)` : ''}`, 'Open', () => api.showInFolder(r.dir));
   });
-  $$('[data-plmix]', main).forEach(b => b.onclick = () => { const set = buildSet({ pool: p.tracks, minutes: 600, vibe: 'journey' }); if (set.length < 2) return toast('Not enough measured songs in this folder yet'); MIX.start(set, p.name); });
+  $$('[data-plmix]', main).forEach(b => b.onclick = () => { if (p.tracks.length < 2) return toast('Add at least two songs to mix'); MIX.start(p.tracks, p.name); });
   $$('[data-plset]', main).forEach(b => b.onclick = () => { DJ.form = { ...(DJ.form || { minutes: 60, vibe: 'build' }), source: p.id }; DJ.tab = 'sets'; A.musicTab = 'sets'; DJ.playlist = null; makeSet(); });
   // songs: tap plays, stars rate
   $$('[data-djsong]', main).forEach(r => r.onclick = e => {
@@ -393,22 +414,28 @@ async function approve() {
 }
 
 /* ================= Auto-mixer (two decks, beat-matched blends) ================= */
+const f0bpm = t => F(t).bpm || 0;
 const MIX = (() => {
-  let ctx = null, master = null, decks = [], list = [], plan = null, idx = 0, active = 0, name = '', loop = 0, phase = 'idle', startedNext = false, barEl = null, mixT0 = 0, glide = null;
+  let ctx = null, master = null, echoIn = null, echoDly = null, decks = [], list = [], plan = null, idx = 0, active = 0, name = '', loop = 0, phase = 'idle', startedNext = false, barEl = null, mixT0 = 0, glide = null;
   const src = p => `cv://media/${btoa(unescape(encodeURIComponent(p))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
   function deck() {
     const el = new Audio(); el.crossOrigin = 'anonymous'; el.preload = 'auto'; el.preservesPitch = true;
     const s = ctx.createMediaElementSource(el);
     const low = ctx.createBiquadFilter(); low.type = 'lowshelf'; low.frequency.value = 180;
     const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 10;
-    const g = ctx.createGain();
-    s.connect(low).connect(hp).connect(g).connect(master);
-    return { el, low, hp, g };
+    const g = ctx.createGain(), send = ctx.createGain(); send.gain.value = 0;
+    s.connect(low).connect(hp); hp.connect(g).connect(master);
+    hp.connect(send).connect(echoIn);
+    return { el, low, hp, g, send };
   }
   function setup() {
     if (ctx) return;
     ctx = new AudioContext();
     master = ctx.createGain(); master.connect(ctx.destination);
+    // echo bus: a dotted-beat delay that rings out after the old song is gone
+    echoIn = ctx.createGain(); echoDly = ctx.createDelay(2); echoDly.delayTime.value = 0.45;
+    const fb = ctx.createGain(); fb.gain.value = 0.42; const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3200;
+    echoIn.connect(echoDly); echoDly.connect(lp); lp.connect(fb); fb.connect(echoDly); lp.connect(master);
     try { master.gain.value = +(localStorage.getItem('st-avol') ?? 0.9); } catch { master.gain.value = 0.9; }
     decks = [deck(), deck()];
     for (const d of decks) d.el.addEventListener('error', () => { if (phase !== 'idle' && d === decks[active]) { toast('A song could not be played. Skipping.'); next(true); } });
@@ -422,7 +449,7 @@ const MIX = (() => {
     const d = decks[0];
     d.el.src = src(list[0].path); d.el.currentTime = 0; d.el.playbackRate = 1; d.g.gain.value = 1; d.low.gain.value = 0; d.hp.frequency.value = 10;
     await d.el.play().catch(() => {});
-    phase = 'play'; mixT0 = performance.now();
+    phase = 'play'; mixT0 = performance.now(); window.noteSong?.(list[0]);
     clearInterval(loop); loop = setInterval(tick, 40);
     bar(); toast(`Mixing “${name}”`, 'ok');
   }
@@ -443,7 +470,8 @@ const MIX = (() => {
     if (nx && phase === 'play') {
       if (!startedNext && t >= st.out - 8) { // get the next song ready
         startedNext = true;
-        b.el.src = src(nx.path); b.el.currentTime = st.nextIn; b.g.gain.value = 0; b.low.gain.value = st.beatmatch ? -26 : 0; b.hp.frequency.value = 10;
+        b.el.src = src(nx.path); b.el.currentTime = st.nextIn; b.g.gain.value = 0; b.low.gain.value = st.beatmatch ? -26 : 0; b.hp.frequency.value = st.beatmatch ? 320 : 10; b.send.gain.value = 0; st.syncs = 0;
+        if (st.echo) echoDly.delayTime.value = Math.max(0.2, Math.min(1.2, f0bpm(list[idx]) ? 0.75 * 60 / f0bpm(list[idx]) / (a.el.playbackRate || 1) : 0.45));
         b.el.playbackRate = st.beatmatch ? st.rateB * a.el.playbackRate : 1;
       }
       const left = (st.out - t) / (a.el.playbackRate || 1);
@@ -455,17 +483,22 @@ const MIX = (() => {
       a.g.gain.setTargetAtTime(Math.cos(p * Math.PI / 2), now, 0.05);
       b.g.gain.setTargetAtTime(Math.sin(p * Math.PI / 2), now, 0.05);
       if (st.beatmatch) {
-        // bass swap halfway, like a DJ on the EQ
-        a.low.gain.setTargetAtTime(p < 0.5 ? 0 : -26, now, 0.08);
-        b.low.gain.setTargetAtTime(p < 0.5 ? -26 : 0, now, 0.08);
-        // keep the beats locked: nudge the incoming song if it drifts
-        const expected = st.nextIn + (t - st.out) * (st.rateB);
+        // bass swap halfway, like a DJ on the EQ; the new song's highpass opens up as it comes in, the old one thins out at the end
+        a.low.gain.setTargetAtTime(p < 0.5 ? 0 : -26, now, 0.06);
+        b.low.gain.setTargetAtTime(p < 0.5 ? -26 : 0, now, 0.06);
+        b.hp.frequency.setTargetAtTime(Math.max(10, 320 * (1 - Math.min(1, p / 0.45))), now, 0.08);
+        a.hp.frequency.setTargetAtTime(10 + 260 * Math.max(0, (p - 0.75) / 0.25), now, 0.08);
+        // keep the beats locked. Starting a media element is never frame-exact, so while the new song is still quiet, jump it onto the grid
+        const expected = st.nextIn + (t - st.out) * st.rateB;
         const err = b.el.currentTime - expected;
         const base = st.rateB * a.el.playbackRate;
-        b.el.playbackRate = Math.abs(err) > 1 ? base : base * (1 - Math.max(-0.03, Math.min(0.03, err * 0.9)));
+        if (Math.abs(err) > 0.012 && p < 0.22 && (st.syncs || 0) < 4 && !b.el.seeking) { st.syncs = (st.syncs || 0) + 1; b.el.currentTime = expected + 0.03; }
+        else b.el.playbackRate = Math.abs(err) > 1 ? base : base * (1 - Math.max(-0.03, Math.min(0.03, err * 0.9)));
         if (Math.abs(err) > 1) b.el.currentTime = expected;
       } else {
-        a.hp.frequency.setTargetAtTime(10 + 2000 * p * p, now, 0.1); // filter the old song away
+        // filter the old song away and let an echo carry it out
+        a.hp.frequency.setTargetAtTime(10 + 2400 * p * p, now, 0.1);
+        if (st.echo) a.send.gain.setTargetAtTime(p < 0.15 ? 0.1 : 0.5 * (1 - p * 0.6), now, 0.1);
       }
       if (p >= 1 || a.el.ended) handover();
     }
@@ -474,11 +507,11 @@ const MIX = (() => {
   }
   function handover(cut = false) {
     const a = A_(), b = B_(), st = plan.steps[idx];
-    a.el.pause(); a.g.gain.value = 0;
+    a.el.pause(); a.g.gain.value = 0; a.send.gain.setTargetAtTime(0, ctx.currentTime + 2.5, 0.4); a.hp.frequency.value = 10; a.low.gain.value = 0;
     if (cut) { b.el.src = b.el.src || src(list[idx + 1].path); b.g.gain.value = 1; b.el.play().catch(() => {}); }
-    b.g.gain.value = 1; b.low.gain.value = 0;
+    b.g.gain.value = 1; b.low.gain.value = 0; b.hp.frequency.value = 10;
     const r0 = b.el.playbackRate;
-    active = 1 - active; idx++; startedNext = false; phase = 'play';
+    active = 1 - active; idx++; startedNext = false; phase = 'play'; window.noteSong?.(list[idx]);
     // tempo eases back to the song's own speed over 16 bars
     const f = F(list[idx]); glide = Math.abs(r0 - 1) > 0.002 && f.bpm ? { from: b.el.currentTime, len: 16 * 240 / f.bpm, r0 } : null;
     bar();
@@ -541,5 +574,15 @@ api.onAnalysis(p => {
   const n = $('.scan-note');
   if (n && p.total && /tempo/.test(n.textContent)) n.lastChild.textContent = `Finding tempo and key… ${p.done} of ${p.total}`;
 });
+// With "Mix songs" on, every Play (albums, playlists, artists, search) runs through the two-deck mixer in the order you see
+{
+  const plain = AP.playList;
+  AP.playList = (list, start = 0, opts = {}) => {
+    if (!DJ.mixOn || !list || list.length < 2) return plain(list, start, opts);
+    const l = opts.shuffled ? shuffleArr(list) : list.slice(start);
+    const key = opts.albumKey; if (key) { api.audioPlayed(key); A.audioRecent[key] = Date.now(); }
+    return MIX.start(l, opts.title || (opts.albumKey ? 'Album mix' : 'Mix'));
+  };
+}
 window.DJ = DJ; window.MIX = MIX; window.djHtml = djHtml; window.bindDJ = bindDJ; window.resetFacts = resetFacts;
 window.makeSet = makeSet; window.planMix = planMix; window.buildSet = buildSet; window.tracklistText = tracklistText; window.djFacts = F;

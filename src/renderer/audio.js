@@ -9,7 +9,7 @@ const A = {
 
 /* ================= Library model ================= */
 const albumKey = t => `${(t.albumArtist || t.artist || 'Unknown artist').toLowerCase()}|${(t.album || 'Unknown album').toLowerCase()}`;
-const byTrack = (a, b) => (a.disc || 1) - (b.disc || 1) || (a.track || 999) - (b.track || 999) || a.path.localeCompare(b.path);
+const byTrack = (a, b) => (a.disc || 1) - (b.disc || 1) || (a.track || 999) - (b.track || 999) || a.path.localeCompare(b.path, undefined, { numeric: true });
 let cache = null;
 function model() {
   if (cache) return cache;
@@ -43,6 +43,18 @@ function model() {
     ar.albums.push(al); ar.cover ||= al.cover; ar.count += al.tracks.length;
     artists.set(al.artist.toLowerCase(), ar);
   }
+  // One book often lives in several folders (CD1, CD2, "Part 1"…) or was added twice: fold everything with the same title and author into one book
+  const nk = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\((un)?abridged\)|\[.*?\]|[^a-z0-9]+/g, ' ').trim();
+  const byKey = new Map();
+  for (const b of [...books.values()].sort((x, y) => x.id.localeCompare(y.id))) {
+    const key = nk(b.title) + '|' + nk(b.author);
+    const host = nk(b.title) ? byKey.get(key) : null;
+    if (!host) { if (nk(b.title)) byKey.set(key, b); continue; }
+    host.files.push(...b.files); host.duration += b.duration; host.addedAt = Math.max(host.addedAt, b.addedAt);
+    host.cover ||= b.cover; host.author ||= b.author; host.narrator ||= b.narrator;
+    books.delete(b.id);
+  }
+  for (const b of books.values()) { const seen = new Set(); b.files = b.files.filter(f => !seen.has(f.path) && seen.add(f.path)); b.duration = b.files.reduce((n, f) => n + (f.duration || 0), 0); }
   for (const b of books.values()) { b.files.sort(byTrack); b.cover ||= A.art?.books?.[b.id]?.cover || null; }
   // artwork found online for things that had none in their files
   for (const al of albums.values()) { al.cover ||= A.art?.albums?.[al.key]?.cover || null; if (al.cover) for (const t of al.tracks) t.cover ||= al.cover; }
@@ -109,17 +121,30 @@ function emptyAudio(kind) {
 }
 
 /* ================= Views ================= */
-function musicHtml() {
+function musicHtml(bodyOnly) {
   const m = model();
   if (A.album) return albumPageHtml(findAlbum(A.album));
   if (DJ.playlist || DJ.set) return `<div class="page audio-page">${djHtml(DJ.tab)}</div>`;
   if (!m.albums.length) return scanningNote() + emptyAudio('music');
   const tabs = [['albums', 'Albums'], ['artists', 'Artists'], ['songs', 'Songs'], ['playlists', 'Playlists'], ['sets', 'DJ sets']];
   const head = `<div class="page-head"><h1>Music</h1><span class="count">${m.albums.length} albums · ${m.songs.length} songs</span>
-    <span class="ph-actions"><button class="btn primary sm" data-ashuffle>${icon('shuffle')}Shuffle all</button></span></div>
+    <span class="ph-actions"><button class="btn ghost sm mixtoggle" data-mixtoggle aria-pressed="${!!DJ.mixOn}" title="When on, songs blend into each other like a DJ set whenever you press play">${icon('sparkle')}Mix songs: ${DJ.mixOn ? 'On' : 'Off'}</button><button class="btn primary sm" data-ashuffle>${icon('shuffle')}Shuffle all</button></span></div>
+    <label class="music-search">${icon('search')}<input type="search" id="mQ" placeholder="Search songs, albums and artists" value="${esc(A.musicQ || '')}" spellcheck="false" autocomplete="off"></label>
     <div class="toolbar"><div class="chips" role="tablist">${tabs.map(([k, l]) => `<button class="chip" data-mtab="${k}" aria-pressed="${A.musicTab === k}">${l}</button>`).join('')}</div>
     ${A.artist ? `<button class="chip" data-artist-clear aria-pressed="true">${icon('x')}${esc(A.artist)}</button>` : ''}</div>`;
   let body = '';
+  const q = normQ(A.musicQ);
+  if (q) {
+    const words = q.split(' ');
+    const hit = (...f) => { const h = normQ(f.join(' ')); return words.every(w => h.includes(w)); };
+    const sa = m.artists.filter(x => hit(x.name)), sl = m.albums.filter(x => hit(x.title, x.artist, x.genre, x.year)), ss = m.songs.filter(t => hit(t.title, t.artist, t.albumArtist, t.album, t.genre));
+    body = `<div class="search-res">` +
+      (sa.length ? `<h2 class="row-title grid-title">Artists</h2><div class="agrid artists">${sa.slice(0, 12).map((ar, i) => `<button class="arcard" data-artist="${esc(ar.name)}" style="--i:${i}"><span class="arart">${artHtml(ar.cover, ar.name, 'mic')}</span><b>${esc(ar.name)}</b><small>${ar.albums.length} album${ar.albums.length > 1 ? 's' : ''} · ${ar.count} songs</small></button>`).join('')}</div>` : '') +
+      (sl.length ? `<h2 class="row-title grid-title">Albums</h2><div class="agrid">${sl.slice(0, 18).map(albumCard).join('')}</div>` : '') +
+      (ss.length ? `<h2 class="row-title grid-title">Songs <span class="count">${ss.length}</span></h2><div class="songs">${songRows(ss.slice(0, 300), true)}</div>` : '') +
+      (!sa.length && !sl.length && !ss.length ? `<div class="inline-empty"><h2>Nothing matches “${esc(A.musicQ.trim())}”</h2><p>Try part of a title, an artist or an album.</p></div>` : '') + `</div>`;
+    return bodyOnly ? body : `<div class="page audio-page">${scanningNote()}${head}<div id="mBody">${body}</div></div>`;
+  }
   const ar = A.artist && m.artists.find(x => x.name === A.artist);
   if (ar) body += `<div class="artist-hero" style="${ar.backdrop ? `--ahbg:url('${img(ar.backdrop)}')` : ''}">
       <div class="ah-bg"></div>
@@ -132,7 +157,9 @@ function musicHtml() {
     if (!A.artist) {
       const recent = m.albums.filter(a => A.audioRecent[a.key]).sort((a, b) => A.audioRecent[b.key] - A.audioRecent[a.key]).slice(0, 14);
       const fresh = [...m.albums].sort((a, b) => b.addedAt - a.addedAt).slice(0, 14);
-      if (recent.length) body += row('Recently played', recent.map(albumCard).join(''));
+      const rs = recentSongs();
+      if (rs.length) body += `<h2 class="row-title grid-title" style="margin-top:6px">Recently played songs</h2><div class="songs recent-songs">${songRows(rs.slice(0, 8), true)}</div>`;
+      if (recent.length) body += row('Recently played albums', recent.map(albumCard).join(''));
       if (m.albums.length > 8) body += row('Recently added', fresh.map(albumCard).join(''));
       body += `<h2 class="row-title grid-title">All albums</h2>`;
     }
@@ -144,10 +171,22 @@ function musicHtml() {
     DJ.tab = A.musicTab;
     body = djHtml(A.musicTab);
   } else {
-    body = `<div class="songs">${songRows(m.songs.slice(0, 1500), true)}</div>`;
+    const rs = recentSongs();
+    body = (rs.length ? `<h2 class="row-title grid-title" style="margin-top:6px">Recently played</h2><div class="songs recent-songs">${songRows(rs.slice(0, 10), true)}</div><h2 class="row-title grid-title">All songs</h2>` : '') + `<div class="songs">${songRows(m.songs.slice(0, 1500), true)}</div>`;
   }
-  return `<div class="page audio-page">${scanningNote()}${head}${body}</div>`;
+  return bodyOnly ? body : `<div class="page audio-page">${scanningNote()}${head}<div id="mBody">${body}</div></div>`;
 }
+const normQ = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/* Songs you played lately, newest first (kept on this PC) */
+const RECENT_KEY = 'st-recent-songs';
+function noteSong(t) {
+  if (!t || t.kind === 'books') return;
+  try { const l = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]').filter(p => p !== t.path); l.unshift(t.path); localStorage.setItem(RECENT_KEY, JSON.stringify(l.slice(0, 40))); } catch { /* ignore */ }
+}
+function recentSongs() {
+  try { const by = new Map(A.tracks.map(t => [t.path, t])); return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]').map(p => by.get(p)).filter(Boolean); } catch { return []; }
+}
+window.noteSong = noteSong;
 function songRows(list, showAlbum) {
   return list.map((t, i) => `<button class="song ${AP.current?.path === t.path ? 'on' : ''}" data-song="${esc(t.path)}" style="--i:${Math.min(i, 30)}">
     <span class="s-n num">${showAlbum ? `<span class="s-art">${t.cover ? `<img src="${img(t.cover)}" alt="" loading="lazy">` : ''}</span>` : (t.track || i + 1)}</span>
@@ -302,6 +341,13 @@ function bindAudio(main) {
   bindDJ(main);
   $$('[data-aadd]', main).forEach(b => b.onclick = async () => { setAudio(await api.addAudioFolder(b.dataset.aadd)); });
   $$('[data-mtab]', main).forEach(b => b.onclick = () => { A.musicTab = b.dataset.mtab; DJ.playlist = null; DJ.set = null; if (A.musicTab !== 'albums') A.artist = null; rerender(); });
+  const mq = $('#mQ', main);
+  if (mq) {
+    let tm = 0;
+    mq.oninput = () => { A.musicQ = mq.value; clearTimeout(tm); tm = setTimeout(() => { const b = $('#mBody', main); if (!b) return; b.innerHTML = musicHtml(true); bindAudio(main); }, 90); };
+    mq.onkeydown = e => { if (e.key === 'Escape' && mq.value) { mq.value = ''; mq.oninput(); e.stopPropagation(); } };
+  }
+  $$('[data-mixtoggle]', main).forEach(b => b.onclick = () => { DJ.setMix(!DJ.mixOn); rerender(); toast(DJ.mixOn ? 'Songs will blend into each other' : 'Mixing off. Songs play one after another', DJ.mixOn ? 'ok' : undefined); });
   $$('[data-artist-clear]', main).forEach(b => b.onclick = () => { A.artist = null; rerender(); });
   $$('[data-artist]', main).forEach(b => b.onclick = () => { A.artist = b.dataset.artist; A.album = null; A.musicTab = 'albums'; rerender(true); });
   $$('[data-album]', main).forEach(b => b.onclick = e => { if (e.target.closest('[data-aplay]')) return; openAlbum(b.dataset.album); });
@@ -421,6 +467,7 @@ const AP = (() => {
     const seek = () => { if (at > 0) el.currentTime = at; el.removeEventListener('loadedmetadata', seek); };
     el.addEventListener('loadedmetadata', seek);
     if (play) el.play().catch(() => {});
+    if (!ctx.book) noteSong(t);
     session(); bar(); highlight();
   }
   function playList(list, start = 0, opts = {}) {
