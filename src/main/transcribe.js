@@ -22,7 +22,8 @@ function createTranscriber({ store, tx, ffmpegPath, dataDir, appRoot, send, fetc
   const bin = () => [
     process.env.SHOWTROVE_WHISPER,
     process.resourcesPath && path.join(process.resourcesPath, 'whisper', exe),
-    path.join(appRoot, 'vendor', 'whisper', exe)
+    path.join(appRoot, 'vendor', 'whisper', exe),
+    path.join(dataDir, 'whisper', exe)            // downloaded by the app itself when the build didn't include it
   ].find(p => p && fs.existsSync(p)) || null;
 
   const quality = () => (store.settings.aiQuality === 'best' ? 'best' : 'fast');
@@ -55,6 +56,42 @@ function createTranscriber({ store, tx, ffmpegPath, dataDir, appRoot, send, fetc
       return true;
     })().finally(() => { downloading = null; });
     return downloading;
+  }
+
+  /* ---------- the speech engine: builds that don't bundle whisper.cpp fetch the official Windows build once ---------- */
+  let engineDl = null;
+  async function downloadEngine() {
+    if (bin()) return true;
+    if (process.platform !== 'win32') throw new Error('The offline AI engine is only downloaded automatically on Windows.');
+    if (engineDl) return engineDl;
+    engineDl = (async () => {
+      send('stt', { type: 'engine', got: 0, total: 1 });
+      const rels = await (await fetchImpl('https://api.github.com/repos/ggml-org/whisper.cpp/releases?per_page=10', { headers: { 'User-Agent': 'Showtrove', Accept: 'application/vnd.github+json' } })).json();
+      let asset = null;
+      for (const r of Array.isArray(rels) ? rels : []) {
+        asset = (r.assets || []).find(a => /\.zip$/.test(a.name) && /x64/.test(a.name) && /bin/.test(a.name) && !/cuda|cublas|vulkan|blas|sycl|arm|metal|xcframework|openvino|hip/.test(a.name));
+        if (asset) break;
+      }
+      if (!asset) throw new Error('Couldn\'t find the offline AI engine to download. Check your internet and try again.');
+      const root = path.join(dataDir, 'whisper'), zip = path.join(dataDir, 'whisper-engine.zip'), tmp = path.join(dataDir, 'whisper-x');
+      await fsp.rm(tmp, { recursive: true, force: true }); await fsp.mkdir(tmp, { recursive: true });
+      const r = await fetchImpl(asset.browser_download_url);
+      if (!r.ok) throw new Error(`Couldn't download the offline AI engine (${r.status}).`);
+      const total = +r.headers.get('content-length') || asset.size || 1;
+      const out = fs.createWriteStream(zip); let got = 0, last = 0;
+      for await (const c of r.body) { got += c.length; if (!out.write(c)) await new Promise(res => out.once('drain', res)); if (Date.now() - last > 400) { last = Date.now(); send('stt', { type: 'engine', got, total }); } }
+      await new Promise((res, rej) => out.end(e => (e ? rej(e) : res())));
+      await new Promise((res, rej) => { const p = spawn('tar', ['-xf', zip, '-C', tmp], { windowsHide: true }); p.on('error', rej); p.on('close', c => (c === 0 ? res() : rej(new Error('Couldn\'t unpack the AI engine.')))); });
+      const find = async d => { for (const e of await fsp.readdir(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) { const x = await find(f); if (x) return x; } else if (e.name === exe) return d; } return null; };
+      const dir = await find(tmp);
+      if (!dir) throw new Error('The AI engine download was missing whisper-cli.');
+      await fsp.rm(root, { recursive: true, force: true });
+      await fsp.cp(dir, root, { recursive: true });
+      await fsp.rm(tmp, { recursive: true, force: true }); await fsp.rm(zip, { force: true });
+      send('stt', { type: 'engine', got: total, total, done: true });
+      return true;
+    })().finally(() => { engineDl = null; });
+    return engineDl;
   }
 
   /* ---------- the queue ---------- */
@@ -97,7 +134,7 @@ function createTranscriber({ store, tx, ffmpegPath, dataDir, appRoot, send, fetc
     const j = jobs.find(x => x.status === 'queued'); if (!j) return;
     running = j; j.status = 'running'; emit(j);
     try {
-      if (!bin()) throw new Error('The offline AI isn\'t included in this version.');
+      if (!bin()) { j.status = 'downloading'; emit(j); await downloadEngine(); j.status = 'running'; emit(j); }
       if (!hasModel(quality())) { j.status = 'downloading'; emit(j); await downloadModel(quality()); j.status = 'running'; emit(j); }
       await runJob(j);
       if (!cancelled.has(j.id)) { j.status = 'done'; j.pct = 100; emit(j); }
@@ -219,7 +256,7 @@ function createTranscriber({ store, tx, ffmpegPath, dataDir, appRoot, send, fetc
   function transcript(f) { try { return JSON.parse(fs.readFileSync(transcriptFile(f), 'utf8')); } catch { return null; } }
   function aiSubFor(f) { const p = store.data.aiSubs?.[f]; return p && fs.existsSync(p) ? p : null; }
 
-  return { state, enqueue, cancel, downloadModel, transcript, aiSubFor, available: () => !!bin(), MODELS };
+  return { state, enqueue, cancel, downloadModel, downloadEngine, transcript, aiSubFor, available: () => !!bin(), MODELS };
 }
 
 module.exports = { createTranscriber };

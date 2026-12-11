@@ -1142,7 +1142,7 @@ function openSettings(tab = 'general') {
   // Offline AI status + running jobs
   const paintAi = async () => {
     const st = await api.sttState().catch(() => null); const el = $('#sAiStatus', m); if (!el || !st) return;
-    if (!st.available) { el.textContent = 'Not included in this version.'; return; }
+    if (!st.available) { el.textContent = 'The AI engine downloads the first time you use it (about 5 MB).'; }
     const q = $('#sAiQ', m).value, mm = st.models[q];
     el.innerHTML = mm.ready ? `<span style="color:var(--ok)">Downloaded ✓</span> Works offline.` : `Not downloaded yet. It downloads the first time you use it, or <a data-aidl="${q}">download now</a>.`;
     const dl = $('[data-aidl]', el); if (dl) dl.onclick = async () => { el.textContent = 'Downloading…'; try { await api.sttModel(q); } catch (e) { toast(cleanErr(e)); } paintAi(); };

@@ -241,8 +241,8 @@ function bookPageHtml(b) {
   const frac = bookFrac(b);
   const chapters = A.chapters?.[b.id];
   const list = b.files.length > 1
-    ? b.files.map((f, i) => ({ title: f.title || `Part ${i + 1}`, file: f.path, start: 0, dur: f.duration }))
-    : (chapters?.length ? chapters.map(c => ({ title: c.title, file: b.files[0].path, start: c.start, dur: c.end - c.start })) : null);
+    ? b.files.map((f, i) => ({ title: cleanTitle(f.title, f.path) || `Part ${i + 1}`, file: f.path, start: 0, dur: f.duration || 0 }))
+    : (chapters?.length ? chapters.map((c, i) => ({ title: cleanTitle(c.title) || `Chapter ${i + 1}`, file: b.files[0].path, start: c.start, dur: c.end - c.start })) : null);
   const curFile = p?.file, curPos = p?.pos || 0;
   return `<div class="page audio-page album-page book-page" style="--amb:${A.amb || 'oklch(0.4 0.05 260)'}">
     <div class="album-glow" aria-hidden="true"></div>
@@ -262,9 +262,17 @@ function bookPageHtml(b) {
     ${transcriptBox(b)}
     ${list ? `<h2 class="row-title grid-title">${b.files.length > 1 ? 'Parts' : 'Chapters'}</h2><div class="songs chapters">${list.map((c, i) => {
       const on = c.file === curFile && curPos >= c.start && curPos < c.start + c.dur;
-      return `<button class="song ${on ? 'on' : ''}" data-bch="${i}"><span class="s-n num">${i + 1}</span><span class="s-t"><b>${esc(c.title)}</b></span><span class="s-eq" aria-hidden="true"><i></i><i></i><i></i></span><span class="s-d num">${b.files.length > 1 ? partTr(b, c.file) : ''}${fmtTime(c.dur)}</span></button>`;
+      return `<button class="song ${on ? 'on' : ''}" data-bch="${i}"><span class="s-n num">${i + 1}</span><span class="s-t"><b>${esc(c.title)}</b></span><span class="s-eq" aria-hidden="true"><i></i><i></i><i></i></span><span class="s-d num">${b.files.length > 1 ? partTr(b, c.file) : ''}${c.dur > 0 ? fmtTime(c.dur) : ''}</span></button>`;
     }).join('')}</div>` : ''}
   </div>`;
+}
+/* a readable name for a chapter or part: tag title, else the file name without track numbers and extension */
+function cleanTitle(title, file) {
+  const t = String(title || '').trim();
+  if (t && !/^\d+$/.test(t)) return t;
+  if (!file) return '';
+  const n = file.split(/[\\/]/).pop().replace(/\.[a-z0-9]{2,4}$/i, '').replace(/[_]+/g, ' ').replace(/^\s*\d+\s*[-.)_ ]+\s*/, '').trim();
+  return n && !/^\d+$/.test(n) ? n : '';
 }
 /* one section's transcript: done, being made, or a button to make just this part */
 function partTr(b, file) {
@@ -375,7 +383,7 @@ function bindAudio(main) {
   $$('[data-trmake]', main).forEach(b => b.onclick = async () => {
     const bk = findBook(b.dataset.trmake); if (!bk) return;
     try { const st = await api.sttStart({ kind: 'book', id: bk.id, files: bk.files.map(f => f.path), title: bk.title });
-      if (!st.available) return toast('The offline AI isn\'t included in this version');
+      if (!st.available) toast('Getting the offline AI ready (one-time download)…');
       A.sttJobs['b:' + bk.id] = { id: 'b:' + bk.id, status: 'queued', pct: 0 }; rerender(); }
     catch (e) { toast(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); }
   });
@@ -389,7 +397,7 @@ function bindAudio(main) {
       e.preventDefault(); e.stopPropagation();
       const bk = findBook(b.dataset.trbook); if (!bk) return;
       try { const st = await api.sttStart({ kind: 'book', id: bk.id, files: bk.files.map(f => f.path), only: [b.dataset.trpart], title: bk.title });
-        if (!st.available) return toast('The offline AI isn\'t included in this version');
+        if (!st.available) toast('Getting the offline AI ready (one-time download)…');
         A.sttJobs['b:' + bk.id] = { id: 'b:' + bk.id, status: 'queued', pct: 0, files: [b.dataset.trpart], section: { file: b.dataset.trpart, index: bk.files.findIndex(f => f.path === b.dataset.trpart) + 1, total: 1 } }; rerender(); }
       catch (er) { toast(String(er.message || er).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); }
     };

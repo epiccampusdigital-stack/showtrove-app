@@ -294,7 +294,7 @@ ipcMain.on('remote-state', (_e, np) => {
 let sttInst = null;
 const stt = () => (sttInst ||= require('./transcribe').createTranscriber({
   store, tx, ffmpegPath: tx.ffmpegPath, dataDir: path.dirname(store.file), appRoot: path.join(__dirname, '..', '..'),
-  send: (ch, d) => send(ch, d), fetchImpl: (u) => net.fetch(u)
+  send: (ch, d) => send(ch, d), fetchImpl: (u, o) => net.fetch(u, o)
 }));
 ipcMain.handle('stt-state', () => stt().state());
 ipcMain.handle('stt-model', (_e, q) => stt().downloadModel(q).then(() => stt().state()));
