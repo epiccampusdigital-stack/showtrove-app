@@ -72,6 +72,32 @@ function srtToVtt(srt) {
   return 'WEBVTT\n\n' + body.trim() + '\n';
 }
 
+/* Make any WebVTT safe to show: no positioning (everything sits at the bottom), no duplicate cues,
+   and never more than two lines on screen at once (ASS files stack sign text and karaoke layers on top of each other). */
+function tidyVtt(vtt, maxLines = 2) {
+  const ts = t => { const p = t.split(':').map(Number); return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1]; };
+  const fmt = x => { const ms = Math.max(0, Math.round(x * 1000)); return `${String(Math.floor(ms / 3600000)).padStart(2, '0')}:${String(Math.floor(ms / 60000) % 60).padStart(2, '0')}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}`; };
+  const blocks = String(vtt).replace(/\r\n?/g, '\n').split(/\n{2,}/);
+  const cues = [], seen = new Set();
+  for (const b of blocks) {
+    const lines = b.split('\n'); const i = lines.findIndex(l => l.includes('-->')); if (i < 0) continue;
+    const m = lines[i].match(/^\s*([\d:.]+)\s*-->\s*([\d:.]+)/); if (!m) continue;
+    const text = lines.slice(i + 1).join('\n').replace(/\{\\[^}]*\}/g, '').trim();
+    if (!text || /^m\s+-?\d/.test(text)) continue;                 // empty, or an ASS drawing command
+    const start = ts(m[1]), end = Math.max(ts(m[2]), start + 0.3);
+    const key = `${start.toFixed(2)}|${text}`; if (seen.has(key)) continue; seen.add(key);
+    cues.push({ start, end, text });
+  }
+  cues.sort((a, b) => a.start - b.start || a.end - b.end);
+  const active = [];
+  for (const c of cues) {
+    for (let k = active.length - 1; k >= 0; k--) if (active[k].end <= c.start) active.splice(k, 1);
+    while (active.length >= maxLines) { const old = active.shift(); old.end = Math.max(old.start + 0.3, Math.min(old.end, c.start)); }
+    active.push(c);
+  }
+  return 'WEBVTT\n\n' + cues.map(c => `${fmt(c.start)} --> ${fmt(c.end)}\n${c.text}`).join('\n\n') + '\n';
+}
+
 function assToVtt(ass) {
   const lines = ass.replace(/\r\n?/g, '\n').split('\n');
   let fmt = null;
@@ -82,7 +108,9 @@ function assToVtt(ass) {
     if (/^Dialogue:/i.test(l) && fmt) {
       const parts = l.slice(9).split(',');
       const textIdx = fmt.indexOf('text');
-      const text = parts.slice(textIdx).join(',').replace(/\{[^}]*\}/g, '').replace(/\\N/gi, '\n').trim();
+      const raw = parts.slice(textIdx).join(',');
+      if (/\{[^}]*\\p[1-9]/.test(raw)) continue;                       // vector drawings, not words
+      const text = raw.replace(/\{[^}]*\}/g, '').replace(/\\N/gi, '\n').trim();
       const start = parts[fmt.indexOf('start')], end = parts[fmt.indexOf('end')];
       if (text && start && end) cues.push(`${toTs(start)} --> ${toTs(end)}\n${text}`);
     }
@@ -93,9 +121,9 @@ function assToVtt(ass) {
 async function loadAsVtt(subPath) {
   const text = decodeText(await fsp.readFile(subPath));
   const ext = path.extname(subPath).toLowerCase();
-  if (ext === '.vtt') return text;
-  if (ext === '.ass' || ext === '.ssa') return assToVtt(text);
-  return srtToVtt(text);
+  if (ext === '.vtt') return tidyVtt(text);
+  if (ext === '.ass' || ext === '.ssa') return tidyVtt(assToVtt(text));
+  return tidyVtt(srtToVtt(text));
 }
 
 // ---------- OpenSubtitles hash (64KB head + tail + size) ----------
@@ -379,4 +407,4 @@ async function ensureSubtitles(videoPath, ctx, settings, { force = false, durati
   return { subs: local, downloaded: saved };
 }
 
-module.exports = { unzipEntries, pickZipEntry, subdlFetch, findLocalSubs, loadAsVtt, srtToVtt, assToVtt, osHash, osSearch, osDownload, ensureSubtitles, LANG_NAMES, fitsVideo, releaseScore };
+module.exports = { tidyVtt, unzipEntries, pickZipEntry, subdlFetch, findLocalSubs, loadAsVtt, srtToVtt, assToVtt, osHash, osSearch, osDownload, ensureSubtitles, LANG_NAMES, fitsVideo, releaseScore };

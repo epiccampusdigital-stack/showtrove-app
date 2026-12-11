@@ -1065,7 +1065,7 @@ function openSettings(tab = 'general') {
         </section>
         <section class="group"><h3>Offline AI subtitles</h3>
           <p class="hint">Showtrove can listen to a video's audio and make subtitles on this PC, even with no internet. It can also translate other languages into English. The AI downloads once; after that it works offline.</p>
-          ${tog('sAiAuto', s.aiAutoSubs, 'Make subtitles with AI when none are found', 'Starts from where you are watching. Subtitles appear a part at a time')}
+          ${tog('sAiAuto', s.aiAutoSubs, 'Make English subtitles with AI when none are found', 'Works for any spoken language and starts from where you are watching. Subtitles appear a part at a time')}
           <label class="field"><span>AI quality</span><select class="input" id="sAiQ">
             <option value="fast" ${sel('fast', s.aiQuality)}>Fast (148 MB download)</option><option value="best" ${sel('best', s.aiQuality)}>Best quality, slower (488 MB download)</option></select>
             <small id="sAiStatus">Checking…</small></label>

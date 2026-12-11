@@ -590,7 +590,7 @@ body.win .pl-top { padding-right: 150px; }
 .pl-flash { position: absolute; left: 50%; top: 50%; z-index: 3; width: 88px; height: 88px; margin: -44px 0 0 -44px; display: grid; place-items: center; border-radius: 50%; background: oklch(0 0 0 / .45); backdrop-filter: blur(6px); pointer-events: none; opacity: 0; }
 .pl-flash.go { animation: flash 600ms var(--ease-out); }
 .pl-flash .ic { width: 36px; height: 36px; }
-.pl-osd { position: absolute; top: 90px; right: clamp(16px, 3vw, 36px); z-index: 3; padding: 8px 14px; border-radius: var(--r-pill); background: oklch(0 0 0 / .6); font-size: 15px; font-variant-numeric: tabular-nums; opacity: 0; transition: opacity var(--t-base); pointer-events: none; }
+.pl-osd { position: absolute; top: 90px; right: clamp(16px, 3vw, 36px); max-width: calc(100% - 2 * clamp(16px, 3vw, 36px)); box-sizing: border-box; overflow-wrap: anywhere; text-align: right; z-index: 3; padding: 8px 14px; border-radius: var(--r-pill); background: oklch(0 0 0 / .6); font-size: 15px; font-variant-numeric: tabular-nums; opacity: 0; transition: opacity var(--t-base); pointer-events: none; }
 .pl-osd.on { opacity: 1; }
 @keyframes flash { 0% { opacity: 1; transform: scale(.85); } 100% { opacity: 0; transform: scale(1.25); } }
 .pl-spinner { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px; border-radius: 50%; border: 3px solid oklch(1 0 0 / .15); border-top-color: var(--accent); animation: spin .9s linear infinite; z-index: 2; }

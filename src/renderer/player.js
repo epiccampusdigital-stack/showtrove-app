@@ -19,17 +19,27 @@ const Player = (() => {
     const d = D(); t = Math.max(0, d ? Math.min(d - 1, t) : t);
     if (txs) startTx(txs.mode, t, txs.audio); else v.currentTime = t;
   }
+  let txToken = 0;
   function startTx(mode, at = T(), audio = txs ? txs.audio : 0) {
     if (!info?.canConvert) return false;
+    const token = ++txToken;
     txs = { mode, offset: at, audio };
     aud.track = audio;
     spin(true);
     $('.pl-error')?.remove(); $('.pl-card')?.remove();
     const rate = v.playbackRate;
-    v.addEventListener('loadedmetadata', () => { v.playbackRate = rate; }, { once: true });
-    v.src = `${info.txBase}?m=${mode}&ss=${at.toFixed(2)}&a=${audio}${aud.ext ? `&ext=${aud.ext}` : ''}${aud.delay ? `&d=${aud.delay}` : ''}${aud.boost ? '&dlg=1' : ''}`;
-    loadSubs();
-    v.play().catch(() => {});
+    // Ask the main process where the stream will really begin (it snaps back to a keyframe) so the clock,
+    // the seek bar and the subtitles all line up with what is on screen.
+    const go = (start) => {
+      if (token !== txToken) return;               // a newer seek replaced this one
+      txs.offset = start;
+      v.addEventListener('loadedmetadata', () => { v.playbackRate = rate; }, { once: true });
+      v.src = `${info.txBase}?m=${mode}&ss=${at.toFixed(2)}&a=${audio}${aud.ext ? `&ext=${aud.ext}` : ''}${aud.delay ? `&d=${aud.delay}` : ''}${aud.boost ? '&dlg=1' : ''}`;
+      loadSubs();
+      v.play().catch(() => {});
+    };
+    if (mode === 'full' || aud.ext || !api?.txSync) { go(at); return true; }
+    Promise.resolve(api.txSync(data.file, at, audio, mode)).then(r => go(r && isFinite(r.start) ? r.start : at), () => go(at));
     return true;
   }
 
@@ -94,6 +104,11 @@ const Player = (() => {
       }
       if (p.video && !p.videoOk && p.video.codec !== 'hevc') { osd('Converting this video so it plays here…', 3000); startTx('full', resumed ? T() : d.start || 0); }
       else if (!p.audioOk) { osd(`Converting ${p.audio[0]?.codec?.toUpperCase() || ''} sound…`, 2500); startTx('audio', resumed ? T() : d.start || 0); }
+      else if (api.txSync) {
+        // Auto audio sync: the file's own sound may start later/earlier than its picture. Chromium ignores that, other players don't.
+        const r = await api.txSync(d.file, 0, 0, 'audio').catch(() => null);
+        if (r && Math.abs(r.delta) > 0.06 && !txs && isOpen()) { osd(`Auto-synced sound (${r.delta > 0 ? '+' : ''}${Math.round(r.delta * 1000)} ms)`, 3000); startTx('audio', resumed ? T() : v.currentTime || d.start || 0); }
+      }
     }).catch(() => {});
     v.addEventListener('loadedmetadata', () => {
       if (d.start && !resumed && !txs) { v.currentTime = d.start; osd(`Resumed from ${fmtTime(d.start)}`); }

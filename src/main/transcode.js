@@ -113,6 +113,42 @@ function findExternalAudio(file) {
 const LANGS = { eng: 'English', sin: 'Sinhala', tam: 'Tamil', hin: 'Hindi', jpn: 'Japanese', kor: 'Korean', chi: 'Chinese', zho: 'Chinese', spa: 'Spanish', fre: 'French', fra: 'French', ger: 'German', deu: 'German', ita: 'Italian', rus: 'Russian', por: 'Portuguese', ara: 'Arabic', tel: 'Telugu', mal: 'Malayalam', und: '' };
 const langName = c => (c && LANGS[c] !== undefined ? LANGS[c] : c || '');
 
+/* Where a stream really begins, and how far its sound lags the picture.
+   Many MKV/MP4 files start their audio a fraction of a second after the video (or before it). Other players honour that;
+   the converter used to start both at zero, which put the sound early/late. We read the first video and audio packet
+   times after the same seek, and the stream later shifts the sound by the difference.
+   start = the keyframe the copy actually begins at (so the player's clock and subtitles line up after a seek). */
+const startCache = new Map();
+function analyzeStart(file, ss = 0, audio = 0) {
+  const key = `${file}|${ss.toFixed(2)}|${audio}`;
+  if (startCache.has(key)) return startCache.get(key);
+  const p = new Promise(resolve => {
+    const fallback = { start: ss, delta: 0 };
+    if (!ffmpegPath) return resolve(fallback);
+    const args = ['-hide_banner', '-loglevel', 'error', '-nostdin'];
+    if (ss > 0) args.push('-ss', String(ss));
+    args.push('-copyts', '-i', file, '-map', '0:v:0?', '-map', `0:a:${audio}?`, '-c', 'copy', '-frames:v', '60', '-f', 'framecrc', '-');
+    execFile(ffmpegPath, args, { timeout: 20000, maxBuffer: 1 << 20, windowsHide: true }, (_e, out = '') => {
+      const tb = {}, type = {}, first = {};
+      for (const line of String(out).split('\n')) {
+        let m = line.match(/^#tb (\d+): (\d+)\/(\d+)/); if (m) { tb[m[1]] = +m[2] / +m[3]; continue; }
+        m = line.match(/^#media_type (\d+): (\w+)/); if (m) { type[m[1]] = m[2]; continue; }
+        m = line.match(/^(\d+),\s*(-?\d+),\s*(-?\d+),/); // stream, dts, pts, …
+        if (m && first[m[1]] === undefined && tb[m[1]]) first[m[1]] = +m[3] * tb[m[1]];
+      }
+      const v = Object.keys(first).find(k => type[k] === 'video'), a = Object.keys(first).find(k => type[k] === 'audio');
+      const vp = v !== undefined ? first[v] : null, ap = a !== undefined ? first[a] : null;
+      const start = ss > 0 && vp !== null ? Math.max(0, Math.min(ss, vp)) : ss;
+      let delta = vp !== null && ap !== null ? ap - vp : 0;
+      if (!isFinite(delta) || Math.abs(delta) < 0.03 || Math.abs(delta) > 5) delta = 0;
+      resolve({ start, delta });
+    });
+  });
+  if (startCache.size > 200) startCache.clear();
+  startCache.set(key, p);
+  return p;
+}
+
 let current = null; // one conversion at a time per screen: a new seek replaces the old stream
 const slots = {};
 function stream(file, { ss = 0, audio = 0, mode = 'audio', slot = 'local', maxWidth = 1920, ext = null, delay = 0, boost = false } = {}) {
@@ -134,7 +170,7 @@ function stream(file, { ss = 0, audio = 0, mode = 'audio', slot = 'local', maxWi
   else if (delay < 0) af.push(`atrim=start=${(-delay).toFixed(3)}`, 'asetpts=PTS-STARTPTS');
   if (boost) af.push('acompressor=threshold=0.06:ratio=5:attack=8:release=250:makeup=5', 'alimiter=limit=0.95');
   if (af.length) args.push('-af', af.join(','));
-  args.push('-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', 'pipe:1');
+  args.push('-avoid_negative_ts', 'make_zero', '-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', 'pipe:1');
   const proc = spawn(ffmpegPath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   proc.stderr.on('data', d => console.log('[ffmpeg]', String(d).trim().slice(0, 300)));
   if (slot === 'local') current = proc; else slots[slot] = proc;
@@ -145,4 +181,4 @@ function stopAll() { if (current) { try { current.kill('SIGKILL'); } catch { /* 
 
 function stopSlot(slot) { if (slots[slot]) { try { slots[slot].kill('SIGKILL'); } catch { /* gone */ } delete slots[slot]; } }
 
-module.exports = { available, probe, stream, findExternalAudio, AUDIO_EXT, stopAll, stopSlot, extractSub, langName, get ffmpegPath() { return ffmpegPath; } };
+module.exports = { available, probe, analyzeStart, stream, findExternalAudio, AUDIO_EXT, stopAll, stopSlot, extractSub, langName, get ffmpegPath() { return ffmpegPath; } };
