@@ -1783,7 +1783,7 @@ $('#refreshBtn').addEventListener('click', () => { S.manualScan = true; setTimeo
 api.onToast(msg => toast(msg, /✓/.test(msg) ? 'ok' : ''));
 api.onUpdate(u => {
   const pill = $('#updPill');
-  if (pill) { pill.hidden = false; pill.dataset.state = u.state; pill.querySelector('span').textContent = u.state === 'ready' ? `Update ready · ${u.version}` : `Downloading ${u.version}…`; }
+  if (pill) { pill.hidden = false; pill.dataset.state = u.state; pill.title = u.state === 'ready' ? `Showtrove ${u.version} is ready. Click to restart and update` : `Downloading Showtrove ${u.version} in the background`; pill.querySelector('span').textContent = u.state === 'ready' ? `Restart to update` : `Updating ${u.version}`; }
   if (u.state === 'downloading') toast(`Downloading Showtrove ${u.version} in the background…`);
   if (u.state === 'ready' && !document.querySelector('.update-bar')) {
     const bar = html(`<div class="update-bar" role="status"><span>Showtrove ${esc(u.version)} is ready</span><button class="btn small primary" type="button">Restart to update</button><button class="btn small ghost" type="button" aria-label="Later">Later</button></div>`);

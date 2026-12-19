@@ -1752,3 +1752,14 @@ body.compact #playerLayer.mini:hover .pl-pop-top, body.compact #playerLayer.mini
 .ap-pop { padding: 8px 12px 10px; gap: 4px; }
 .ap-art { width: 40px; height: 40px; border-radius: 8px; }
 .ap-pop .np-seek { margin: 0; }
+
+/* Text safety net: controls never wrap onto a second line or spill out. Long text ends in an ellipsis; the top bar gives way first. */
+.upd-pill, .topbar button, .topbar .chip, .chip, .btn, .pop-btn, .tab, .switch button, .tag, .badge, .pill { white-space: nowrap; }
+.upd-pill { flex: none; max-width: 190px; }
+.upd-pill span { overflow: hidden; text-overflow: ellipsis; }
+.topbar .search { min-width: 0; flex: 0 1 auto; }
+.topbar .search input { text-overflow: ellipsis; }
+.card .meta b, .card .meta small, .acard b, .acard small, .ai-job b, .ai-job small, .np-title, .np-sub, .ap-top b, .ap-top small, .rd-card b, .rd-card small, .row-title { overflow: hidden; text-overflow: ellipsis; }
+.card .meta b, .acard b, .rd-card b, .np-title { white-space: nowrap; }
+.toast { max-width: min(520px, calc(100vw - 48px)); overflow-wrap: anywhere; }
+@media (max-width: 1100px) { .upd-pill span { display: none; } .upd-pill { padding: 0 11px; } }
