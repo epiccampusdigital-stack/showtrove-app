@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('api', {
   onMetaProgress: on('meta-progress'),
   onScanStatus: on('scan-status'),
   onToast: on('toast'),
+  onGhost: on('ghost'),
   onOnline: on('online'),
   onFullscreen: on('fullscreen'),
   onUpdate: on('update'),

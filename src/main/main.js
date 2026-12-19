@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, protocol, shell, net, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, protocol, shell, net, screen, globalShortcut } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { Readable } = require('stream');
@@ -122,7 +122,7 @@ async function fetchMeta(opts = {}) {
     ...opts,
     onProgress: p => send('meta-progress', p),
     onItem: it => send('item-updated', it),
-    onError: msg => send('toast', msg === 'offline' ? 'Offline: showing saved info. Details will update when you\'re back online.' : msg)
+    onError: msg => { if (msg !== 'offline') send('toast', msg); }
   });
 }
 
@@ -512,7 +512,24 @@ ipcMain.handle('set-fullscreen', (_e, v) => { win.setFullScreen(!!v); });
 let compact = null; // where the window was before, to put it back
 // Pop-out window options you can change while it is open: how see-through it is, whether it stays in front, size, click-through
 const popCfg = () => (store.data.popCtl ||= { opacity: 1, pinned: true, size: { video: 'M', audio: 'M' } });
-const POP_W = { video: { S: 320, M: 480, L: 720 }, audio: { S: 320, M: 400, L: 520 } };
+const POP_W = { video: { S: 280, M: 400, L: 600 }, audio: { S: 300, M: 360, L: 460 } };
+let ghostT = null, ghostOn = false;
+// Click-through: clicks pass to the app behind, except on the top bar. The cursor is checked ten times a second,
+// so the bar always wakes up when you move over it. Ctrl+Alt+G also turns it off from anywhere.
+function setGhost(on) {
+  ghostOn = on; clearInterval(ghostT); ghostT = null;
+  try { globalShortcut.unregister('CommandOrControl+Alt+G'); } catch { /* ignore */ }
+  if (!on || !win || win.isDestroyed()) { try { win?.setIgnoreMouseEvents(false); } catch { /* ignore */ } if (!on) send('ghost', false); return; }
+  globalShortcut.register('CommandOrControl+Alt+G', () => setGhost(false));
+  let last = null;
+  ghostT = setInterval(() => {
+    if (!win || win.isDestroyed()) return setGhost(false);
+    const c = screen.getCursorScreenPoint(), b = win.getBounds();
+    const overBar = c.x >= b.x && c.x <= b.x + b.width && c.y >= b.y && c.y <= b.y + 56;
+    if (overBar !== last) { last = overBar; try { win.setIgnoreMouseEvents(!overBar, { forward: true }); } catch { /* ignore */ } }
+  }, 100);
+  send('ghost', true);
+}
 function applyPop(o = {}) {
   if (!win || win.isDestroyed()) return popCfg();
   const c = popCfg();
@@ -521,7 +538,7 @@ function applyPop(o = {}) {
   if (compact) {
     try { win.setOpacity(c.opacity); } catch { /* not supported */ }
     if (o.pinned != null || o.fresh) { win.setAlwaysOnTop(c.pinned, 'screen-saver'); win.setVisibleOnAllWorkspaces?.(c.pinned, { visibleOnFullScreen: true }); }
-    if (o.ignore != null) { try { win.setIgnoreMouseEvents(!!o.ignore, { forward: true }); } catch { /* ignore */ } }
+    if (o.ghost != null) setGhost(!!o.ghost);
     if (o.size && POP_W[compact.kind || 'video'][o.size]) {
       const kind = compact.kind || 'video'; c.size[kind] = o.size;
       const b = win.getBounds(), wa = screen.getDisplayMatching(b).workArea;
@@ -544,11 +561,12 @@ function setCompact(on, kind = 'video') {
     if (win.isMaximized()) win.unmaximize();
     const saved = audio ? store.data.popoutAudio : store.data.popout;
     const wa = screen.getDisplayMatching(saved || win.getBounds()).workArea;
-    const w = Math.round(Math.min(saved?.width || POP_W[audio ? 'audio' : 'video'][popCfg().size[audio ? 'audio' : 'video']] || (audio ? 400 : 480), wa.width * 0.6));
-    const h = audio ? Math.round(Math.min(saved?.height || 270, wa.height * 0.7)) : Math.round(w * 9 / 16);
+    const sw = saved?.width && saved.width <= (audio ? 480 : 640) ? saved.width : 0;       // a remembered size that is too big is ignored
+    const w = Math.round(Math.min(sw || POP_W[audio ? 'audio' : 'video'][popCfg().size[audio ? 'audio' : 'video']] || (audio ? 360 : 400), wa.width * 0.5));
+    const h = audio ? Math.round(Math.min(sw && saved.height <= 300 ? saved.height : 200, wa.height * 0.5)) : Math.round(w * 9 / 16);
     const x = saved ? Math.min(Math.max(saved.x, wa.x), wa.x + wa.width - w) : wa.x + wa.width - w - 24;
     const y = saved ? Math.min(Math.max(saved.y, wa.y), wa.y + wa.height - h) : wa.y + wa.height - h - 24;
-    win.setMinimumSize(audio ? 300 : 256, audio ? 210 : 144);
+    win.setMinimumSize(audio ? 280 : 240, audio ? 150 : 135);
     win.setBounds({ x, y, width: w, height: h });
     win.setAspectRatio(audio ? 0 : 16 / 9);
     compact.kind = kind;
@@ -562,7 +580,7 @@ function setCompact(on, kind = 'video') {
   } else if (!on && compact) {
     try { store.data[compact.kind === 'audio' ? 'popoutAudio' : 'popout'] = win.getBounds(); store.save(); } catch { /* fine */ }
     const was = compact.kind;
-    try { win.setIgnoreMouseEvents(false); win.setOpacity(1); } catch { /* ignore */ }
+    setGhost(false); try { win.setOpacity(1); } catch { /* ignore */ }
     win.setAlwaysOnTop(false);
     win.setVisibleOnAllWorkspaces?.(false);
     if (process.platform === 'win32') { try { win.setBackgroundMaterial?.('none'); win.setBackgroundColor('#0b0b0f'); } catch { /* older Windows */ } }
@@ -603,9 +621,9 @@ function createWindow() {
   win.on('resize', fitZoom);
   win.webContents.on('did-finish-load', fitZoom);
   win.on('enter-full-screen', () => send('fullscreen', true));
-  // Minimising while a video plays pops it out instead, so you can keep watching over other apps
+  // Minimising only pops the player out if you turned that on in Settings (off by default)
   win.on('minimize', () => {
-    if (compact || store?.settings?.popOutOnMinimize === false) return;
+    if (compact || store?.settings?.popOutOnMinimize !== true) return;
     if (nowPlaying?.kind === 'video' && !nowPlaying.paused) setImmediate(() => { win.restore(); setCompact(true); });
     else if ((nowPlaying?.kind === 'book' || nowPlaying?.kind === 'music') && !nowPlaying.paused) setImmediate(() => { win.restore(); setCompact(true, 'audio'); });
   });
@@ -631,11 +649,12 @@ app.whenReady().then(async () => {
   win.on('focus', softRescan);
 
   // Came back online? Fetch whatever was waiting.
-  let wasOnline = net.isOnline();
+  let wasOnline = net.isOnline(), pending = wasOnline;
   setInterval(() => {
     const now = net.isOnline();
-    if (now !== wasOnline) { send('online', now); if (now) fetchMeta(); }
-    wasOnline = now;
+    // a blip is ignored: the state has to hold for two checks (30 s) before anything changes
+    if (now !== wasOnline && now === pending) { send('online', now); if (now) fetchMeta(); wasOnline = now; }
+    pending = now;
   }, 15000);
 });
 

@@ -1041,7 +1041,7 @@ function openSettings(tab = 'general') {
           <label class="field"><span>Preferred audio language, in order</span><input class="input" id="sAudLangs" value="${esc(s.audioLanguages || '')}" placeholder="ja, en" spellcheck="false">
             <small>Picked automatically when a video has several audio tracks. Two-letter codes, e.g. <b>ja, en</b> for Japanese, then English. Leave empty to use the file's own default. Your choice for a movie or show is remembered.</small></label>
           ${tog('sAutoNext', s.autoNext, 'Play the next episode automatically', 'Starts after an 8-second countdown in the built-in player')}
-          ${tog('sPopMin', s.popOutOnMinimize !== false, 'Pop out when I minimise', 'Keep watching in a small window over your other apps. You can also press O, or the pop-out button in the player')}
+          ${tog('sPopMin', s.popOutOnMinimize === true, 'Pop out when I minimise', 'Off by default. Keep watching in a small window over your other apps. You can also press O, or the pop-out button in the player')}
         </section>
         <details class="more"><summary>Player locations</summary>
           <div class="group" style="margin-top:14px">
@@ -1792,7 +1792,15 @@ api.onUpdate(u => {
     document.body.append(bar);
   }
 });
-api.onOnline(on => { S.online = on; toast(on ? 'Back online. Updating details…' : 'You\'re offline. Everything saved still works.'); });
+/* Offline is shown as a small symbol in the top bar. A message appears at most every 30 minutes, and never while something is playing. */
+let lastNetNote = 0;
+function netIcon() { const n = $('#netIcon'); if (n) n.hidden = S.online !== false; }
+setTimeout(netIcon, 1500);
+api.onOnline(on => {
+  S.online = on; netIcon();
+  const playing = document.body.classList.contains('playing') || !!document.querySelector('#pv') || document.body.classList.contains('compact');
+  if (!on && !playing && Date.now() - lastNetNote > 30 * 60 * 1000) { lastNetNote = Date.now(); toast('You\'re offline. Everything saved still works.'); }
+});
 api.onFullscreen(fs => document.body.classList.toggle('fullscreen', fs));
 
 // Player tells us progress changed → refresh cards

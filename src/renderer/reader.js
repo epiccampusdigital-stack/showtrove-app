@@ -25,7 +25,7 @@ function rdCover(b, cls = '') {
 function rdBookBtn(b, i, shelf) {
   const p = rdPct(b);
   const tag = b.kind === 'cbr' || b.kind === 'pdf' ? `<span class="rd-tag">${b.kind.toUpperCase()}</span>` : '';
-  return `<button class="${shelf ? 'shelf-book' : 'acard rd-card'}" data-rbook="${esc(b.id)}" style="--i:${Math.min(i, 24)}" aria-label="${esc(b.title)}${b.author ? ' by ' + esc(b.author) : ''}">
+  return `<button class="${shelf ? 'bshelf-book' : 'acard rd-card'}" data-rbook="${esc(b.id)}" style="--i:${Math.min(i, 24)}" aria-label="${esc(b.title)}${b.author ? ' by ' + esc(b.author) : ''}">
     <span class="${shelf ? 'sb-cover' : 'aart rd-art'}">${rdCover(b)}${tag}${p > 0 ? `<span class="rd-prog"><i style="transform:scaleX(${p})"></i></span>` : ''}</span>
     ${shelf ? '' : `<b>${esc(b.title)}</b><small>${esc(b.author || (b.pages ? b.pages + (rdKind(b) === 'comic' ? ' pages' : ' chapters') : ''))}</small>`}</button>`;
 }
@@ -46,14 +46,14 @@ function readHtml() {
     <div class="toolbar">${booksTabs()}<div class="chips">${chip('all', 'All')}${chip('book', 'Books')}${chip('comic', 'Comics and manga')}</div>
       <div class="rd-viewtoggle" role="group" aria-label="View"><button class="chip" data-rview="shelf" aria-pressed="${RD.view === 'shelf'}">${icon('book')}Bookshelf</button><button class="chip" data-rview="grid" aria-pressed="${RD.view === 'grid'}">${icon('grid') || ''}Gallery</button></div></div>
     <label class="music-search">${icon('search')}<input type="search" id="rQ" placeholder="Search your books" value="${esc(RD.q)}" spellcheck="false" autocomplete="off"></label>
-    ${going.length && !RD.q ? `<h2 class="row-title grid-title">Continue reading</h2><div class="shelf-wrap"><div class="shelf">${going.map((b, i) => rdBookBtn(b, i, true)).join('')}</div></div>` : ''}
+    ${going.length && !RD.q ? `<h2 class="row-title grid-title">Continue reading</h2><div class="bshelf-wrap"><div class="bshelf">${going.map((b, i) => rdBookBtn(b, i, true)).join('')}</div></div>` : ''}
     <h2 class="row-title grid-title">Library</h2>
     <div id="rBody">${rdBody(list)}</div></div>`;
 }
 function rdBody(list) {
   if (!list.length) return `<div class="inline-empty"><h2>Nothing matches</h2><p>Try another word, or switch the filter.</p></div>`;
   return RD.view === 'grid' ? `<div class="agrid">${list.map((b, i) => rdBookBtn(b, i, false)).join('')}</div>`
-    : `<div class="shelf-wrap"><div class="shelf">${list.map((b, i) => rdBookBtn(b, i, true)).join('')}</div></div>`;
+    : `<div class="bshelf-wrap"><div class="bshelf">${list.map((b, i) => rdBookBtn(b, i, true)).join('')}</div></div>`;
 }
 function bindRead(main) {
   $$('[data-btab]', main).forEach(b => b.onclick = () => { A.booksTab = b.dataset.btab; A.book = null; rerender(true); });

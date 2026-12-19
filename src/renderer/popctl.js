@@ -2,7 +2,7 @@
 /* global api, icon */
 const PopCtl = (() => {
   const OPAC = [1, 0.85, 0.65, 0.45, 0.3];
-  let st = { opacity: 1, pinned: true, size: 'M' }, ghost = false, moveFn = null, lastOver = true;
+  let st = { opacity: 1, pinned: true, size: 'M' }, ghost = false;
   const svg = d => `<svg class="ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const ICON = {
     see: svg('<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/>'),
@@ -11,13 +11,14 @@ const PopCtl = (() => {
     ghost: svg('<path d="M5 20V11a7 7 0 0 1 14 0v9l-3-2-2 2-2-2-2 2-2-2z"/>')
   };
   const html = (kind, back = true) => `<div class="pop-tools pop-${kind}" role="toolbar" aria-label="Window controls">
-    ${back ? `<button class="pop-btn pop-back" data-pop="back" aria-label="Back to Showtrove" title="Back to Showtrove (Esc)">${icon('left')}<span>Back</span></button>` : ''}
-    <span class="pop-grip" aria-hidden="true"></span>
-    <button class="pop-btn pop-ico" data-pop="see" title="See-through: click to cycle">${ICON.see}<em data-pop-see>${Math.round(st.opacity * 100)}%</em></button>
+    ${back ? `<button class="pop-btn pop-ico pop-back" data-pop="back" aria-label="Back to Showtrove" title="Back to Showtrove (Esc)">${icon('left')}</button>` : ''}
+    <span class="pop-grip" aria-hidden="true"></span><span class="pop-cap">
+    <button class="pop-btn pop-ico" data-pop="see" title="See-through: click to cycle">${ICON.see}</button>
     <button class="pop-btn pop-ico" data-pop="size" title="Window size: small, medium, large">${ICON.size}<em data-pop-size>${st.size}</em></button>
     <button class="pop-btn pop-ico ${st.pinned ? 'on' : ''}" data-pop="pin" aria-pressed="${st.pinned}" title="Keep in front of other apps">${ICON.pin}</button>
-    <button class="pop-btn pop-ico ${ghost ? 'on' : ''}" data-pop="ghost" aria-pressed="${ghost}" title="Click-through: clicks go to the app behind it. Move the mouse over this bar to use the window">${ICON.ghost}</button>
-    <button class="pop-btn pop-close" data-pop="close" aria-label="Stop and close" title="Close">${icon('x')}<span>Close</span></button>
+    <button class="pop-btn pop-ico ${ghost ? 'on' : ''}" data-pop="ghost" aria-pressed="${ghost}" title="Click-through: clicks pass to the app behind. Hover this bar to use the window. Ctrl+Alt+G turns it off anywhere">${ICON.ghost}</button>
+    <button class="pop-btn pop-ico pop-close" data-pop="close" aria-label="Stop and close" title="Close">${icon('x')}</button>
+</span>
   </div>`;
   const paint = root => {
     $$('[data-pop-see]', root).forEach(e => { e.textContent = Math.round(st.opacity * 100) + '%'; });
@@ -25,16 +26,7 @@ const PopCtl = (() => {
     $$('[data-pop="pin"]', root).forEach(b => { b.classList.toggle('on', st.pinned); b.setAttribute('aria-pressed', String(st.pinned)); });
     $$('[data-pop="ghost"]', root).forEach(b => { b.classList.toggle('on', ghost); b.setAttribute('aria-pressed', String(ghost)); });
   };
-  const setGhost = on => {
-    ghost = on; lastOver = true;
-    if (moveFn) { document.removeEventListener('mousemove', moveFn, true); moveFn = null; }
-    if (on) {
-      // the window ignores clicks, but still hears the mouse move, so hovering the bar wakes it up
-      moveFn = e => { const over = !!e.target.closest?.('.pop-tools'); if (over !== lastOver) { lastOver = over; api.compactOpts({ ignore: !over }); } };
-      document.addEventListener('mousemove', moveFn, true);
-      api.compactOpts({ ignore: true });
-    } else api.compactOpts({ ignore: false });
-  };
+  const setGhost = on => { ghost = on; api.compactOpts({ ghost: on }); };
   /* wire up buttons inside root. onBack/onClose do the kind-specific work */
   function bind(root, { onBack, onClose }) {
     root.addEventListener('click', async e => {
@@ -50,6 +42,7 @@ const PopCtl = (() => {
       paint(root);
     });
   }
-  return { html, bind, set: s => { if (s) st = { ...st, ...s }; }, reset: () => { if (ghost) setGhost(false); }, get ghost() { return ghost; } };
+  return { html, bind, set: s => { if (s) st = { ...st, ...s }; }, reset: () => { ghost = false; }, ghostSet: v => { ghost = v; }, get ghost() { return ghost; } };
 })();
 window.PopCtl = PopCtl;
+try { api.onGhost(on => { PopCtl.ghostSet(on); document.querySelectorAll('[data-pop="ghost"]').forEach(b => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }); }); } catch { /* older preload */ }
