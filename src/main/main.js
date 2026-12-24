@@ -248,6 +248,14 @@ async function builtInSubs(file) {
 const subTried = file => (store.data.subTried ||= {})[file] ||= [];
 const subOpts = async file => ({ duration: (await tx.probe(file).catch(() => null))?.duration || 0, tried: subTried(file), onTried: id => { subTried(file).push(id); store.save(); } });
 
+// Speech map for lining subtitles up with the dialogue (made once per video and sound track, then cached)
+ipcMain.handle('speech-map', async (_e, file, audio, channels) => {
+  const info = await tx.probe(file).catch(() => null);
+  const r = await require('./speechmap').speechMap({ ffmpegPath: tx.ffmpegPath, file, audio: +audio || 0, channels: channels || '',
+    cacheDir: path.join(app.getPath('userData'), 'speechcache'), duration: info?.duration || 0, onProgress: pct => send('speech-progress', pct) });
+  return { step: r.step, data: new Uint8Array(r.data) };
+});
+
 ipcMain.handle('find-subtitles', async (_e, { id, season, episode }) => {
   const item = store.data.items[id];
   const t = resolveTarget(item, season, episode);

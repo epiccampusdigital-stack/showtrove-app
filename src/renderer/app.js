@@ -1042,6 +1042,7 @@ function openSettings(tab = 'general') {
             <small>Picked automatically when a video has several audio tracks. Two-letter codes, e.g. <b>ja, en</b> for Japanese, then English. Leave empty to use the file's own default. Your choice for a movie or show is remembered.</small></label>
           ${tog('sAutoNext', s.autoNext, 'Play the next episode automatically', 'Starts after an 8-second countdown in the built-in player')}
           ${tog('sPopMin', s.popOutOnMinimize === true, 'Pop out when I minimise', 'Off by default. Keep watching in a small window over your other apps. You can also press O, or the pop-out button in the player')}
+          <div class="toggle dd-row"><span><b>Sound sync for ${esc(window.DevDelay?.short() || 'this device')}</b><small>Bluetooth headphones play sound late. Sync once and every video uses it on this device. Now: <span class="num" id="sDdVal">${window.DevDelay ? DevDelay.fmt(DevDelay.get()) : '0 ms'}</span></small></span><button class="btn ghost" id="sDdCal" type="button">Sync…</button></div>
         </section>
         <details class="more"><summary>Player locations</summary>
           <div class="group" style="margin-top:14px">
@@ -1058,6 +1059,7 @@ function openSettings(tab = 'general') {
       <div class="set-panel" data-panel="subtitles">
         <section class="group"><h3>Subtitles</h3><p class="hint">When a video has none, Showtrove downloads one and saves it next to the video, so KMPlayer and VLC use it too.</p>
           ${tog('sAutoSub', s.autoSubtitles, 'Find subtitles automatically', 'Before a video starts, if it has no subtitle file')}
+          ${tog('sSubSync', s.subAutoSync !== false, 'Sync downloaded subtitles to the dialogue', 'Showtrove listens to the sound once and lines the subtitles up with the speech, frame-rate mix-ups included')}
           <label class="field"><span>Languages, in order of preference</span><input class="input" id="sLangs" value="${esc(s.subtitleLanguages)}" spellcheck="false">
             <small>Two-letter codes, e.g. <b>en, si</b> for English then Sinhala. Others: ta Tamil, hi Hindi, ja Japanese, ko Korean</small></label>
           <label class="field"><span>Text size in the built-in player</span><select class="input" id="sSubSize">
@@ -1126,6 +1128,7 @@ function openSettings(tab = 'general') {
     if (el && !s[k] && S.builtIn?.includes(k)) { el.placeholder = 'Built in ✓  (leave empty, or paste your own key)'; el.classList.add('built-in'); }
   }
   $$('[data-link]', m).forEach(a => a.onclick = () => { if (a.dataset.link === 'saver') { closeModal(); return setTimeout(startSaver, 250); } api.openExternal(a.dataset.link); });
+  $('#sDdCal', m) && ($('#sDdCal', m).onclick = () => DevDelay.calibrate(v => { const o = $('#sDdVal'); if (o) o.textContent = DevDelay.fmt(v); }));
   $$('[data-rm]', m).forEach(b => b.onclick = async () => {
     if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Click again to remove'; return; }
     applyState(await api.removeFolder(b.dataset.rm)); openSettings('library'); toast('Folder removed. Your files are untouched.');
@@ -1185,7 +1188,7 @@ function openSettings(tab = 'general') {
       reduceMotion: $('#sReduce').checked, spoilerShield: $('#sSpoil').checked, aiAutoSubs: $('#sAiAuto').checked, aiQuality: $('#sAiQ').value, metadataLanguage: $('#sMetaLang').value, autoNext: $('#sAutoNext').checked, popOutOnMinimize: $('#sPopMin').checked,
       tmdbKey: tm, omdbKey: $('#sOmdb').value.trim(), fanartKey: $('#sFanart').value.trim(), subdlKey: $('#sSubdl').value.trim(),
       opensubtitlesKey: $('#sOsKey').value.trim(), opensubtitlesUser: $('#sOsUser').value.trim(), opensubtitlesPass: $('#sOsPass').value,
-      audioLanguages: $('#sAudLangs').value.toLowerCase().replace(/[^a-z,]/g, ''), subtitleLanguages: $('#sLangs').value.toLowerCase().replace(/[^a-z,-]/g, '') || 'en', autoSubtitles: $('#sAutoSub').checked,
+      audioLanguages: $('#sAudLangs').value.toLowerCase().replace(/[^a-z,]/g, ''), subtitleLanguages: $('#sLangs').value.toLowerCase().replace(/[^a-z,-]/g, '') || 'en', autoSubtitles: $('#sAutoSub').checked, subAutoSync: $('#sSubSync').checked,
       defaultPlayer: $('#sPlayer').value, kmplayerPath: $('#sKmp').value.trim(), vlcPath: $('#sVlc').value.trim(), customPlayerPath: $('#sCustom').value.trim()
     });
     applyState(st); closeModal(); toast('Settings saved', 'ok');

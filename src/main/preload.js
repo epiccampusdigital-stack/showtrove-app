@@ -84,6 +84,8 @@ contextBridge.exposeInMainWorld('api', {
   sttState: () => ipcRenderer.invoke('stt-state'),
   sttModel: (q) => ipcRenderer.invoke('stt-model', q),
   sttStart: (o) => ipcRenderer.invoke('stt-start', o),
+  speechMap: (f, a, ch) => ipcRenderer.invoke('speech-map', f, a, ch),
+  onSpeechProgress: on('speech-progress'),
   sttCancel: (id) => ipcRenderer.invoke('stt-cancel', id),
   sttTranscript: (files) => ipcRenderer.invoke('stt-transcript', files),
   sttHas: (files) => ipcRenderer.invoke('stt-has', files),

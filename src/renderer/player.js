@@ -2,7 +2,7 @@
 /* global $, $$, esc, icon, html, fmtTime, toast, api */
 
 const Player = (() => {
-  let L, v, ctx, data, hideT, saveT, subOffset = 0, subSize = 30, menu = null, nextT = 0, audioCheckT = 0;
+  let L, v, ctx, data, hideT, saveT, subOffset = 0, subRatio = 1, subSize = 30, menu = null, nextT = 0, audioCheckT = 0;
   let curSub = -1, subs = [];
   // Converted playback (ffmpeg): txs = { mode: 'audio'|'full', offset, audio } ; info = probe result
   let txs = null, info = null, resumed = false, seekPending = null;
@@ -15,6 +15,8 @@ const Player = (() => {
 const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()) || 'null'); if (a && a.v !== 2) { a.delay = 0; } if (a) delete a.v; return a; } catch { return null; } };
   const audLabel = () => aud.ext ? (extAudio.find(x => x.enc === aud.ext)?.label || aud.extLabel || 'Extra audio') : (info?.audio?.[aud.track]?.label || `Track ${aud.track + 1}`);
   const T = () => (txs ? txs.offset : 0) + (v?.currentTime || 0);
+  // this video's own sync setting plus the delay saved for the speakers or headphones in use
+  const AD = () => Math.round((aud.delay + (window.DevDelay ? DevDelay.get() : 0)) * 1000) / 1000;
   const D = () => txs ? (info?.duration || 0) : ((isFinite(v?.duration) && v.duration) || info?.duration || 0);
   function seekTo(t) {
     const d = D(); t = Math.max(0, d ? Math.min(d - 1, t) : t);
@@ -35,7 +37,7 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
       if (token !== txToken) return;               // a newer seek replaced this one
       txs.offset = start;
       v.addEventListener('loadedmetadata', () => { v.playbackRate = rate; }, { once: true });
-      v.src = `${info.txBase}?m=${mode}&ss=${at.toFixed(2)}&a=${audio}${aud.ext ? `&ext=${aud.ext}` : ''}${aud.delay ? `&d=${aud.delay}` : ''}${aud.boost ? '&dlg=1' : ''}`;
+      v.src = `${info.txBase}?m=${mode}&ss=${at.toFixed(2)}&a=${audio}${aud.ext ? `&ext=${aud.ext}` : ''}${AD() ? `&d=${AD()}` : ''}${aud.boost ? '&dlg=1' : ''}`;
       paintSub();
       v.play().catch(() => {});
     };
@@ -47,7 +49,7 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
   const isOpen = () => L && !L.hidden;
 
   function open(d, c) {
-    data = d; ctx = c; subs = d.subs || []; subOffset = 0; curSub = subs.length ? 0 : -1;
+    data = d; ctx = c; subs = d.subs || []; subOffset = 0; subRatio = 1; curSub = subs.length ? 0 : -1;
     txs = null; info = null; resumed = false; seekPending = null; extAudio = [];
     aud = { track: 0, ext: null, delay: 0, boost: false };
     L = $('#playerLayer');
@@ -85,7 +87,7 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
     L.style.setProperty('--sub-size', subSize + 'px');
     $('#plVol').value = v.volume;
     v.src = d.src;
-    subHtml = ''; cues = []; loadSubs();
+    subHtml = ''; cues = []; selectSub(curSub);
     if (!subRaf) subRaf = requestAnimationFrame(subLoop);
     // Look inside the file: formats Chromium can't play get converted right away (no silent first seconds)
     api.audioExternals(d.file).then(x => { extAudio = x || []; }).catch(() => {});
@@ -100,7 +102,7 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
         for (const pr of prefs) { const i = p.audio.findIndex(a => (LANG3[pr] || [pr]).includes(a.lang)); if (i >= 0) { aud.track = i; break; } }
       }
       if (aud.ext && !(await api.audioExternals(d.file).then(x => { extAudio = x || []; return extAudio; }).catch(() => [])).some(x => x.enc === aud.ext) && !aud.extPicked) aud.ext = null;
-      if (aud.track || aud.ext || aud.delay || aud.boost) {
+      if (aud.track || aud.ext || AD() || aud.boost) {
         if (aud.track >= (p.audio?.length || 1)) aud.track = 0;
         osd(`Audio: ${audLabel()}`, 2500);
         return startTx(p.video && !p.videoOk && p.video.codec !== 'hevc' ? 'full' : 'audio', resumed ? T() : d.start || 0, aud.track);
@@ -143,6 +145,12 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
     addEventListener('keydown', keys, true);
     bindMini();
     aiJob = null; aiSeen = 0; watchAi();
+    // Wireless headphones lag; say once per device where to fix it
+    setTimeout(() => {
+      if (!isOpen() || !window.DevDelay || DevDelay.get() || !DevDelay.wireless()) return;
+      const k = 'st-ddhint:' + DevDelay.name; try { if (localStorage.getItem(k)) return; localStorage.setItem(k, '1'); } catch { return; }
+      osd(`Using ${DevDelay.short()}. If the sound lags, sync it once in the Audio menu (A)`, 5000);
+    }, 4000);
     if (d.aiStarted) { aiJob = { status: 'queued', pct: 0 }; setTimeout(() => osd('No subtitles found, so Showtrove is making them from the audio…', 4500), 1200); }
     wake();
   }
@@ -176,6 +184,9 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
     }
     return out.sort((x, y) => x.s - y.s);
   }
+  const syncKey = s => 'st-subsync:' + s.url;
+  const savedSync = s => { try { return JSON.parse(localStorage.getItem(syncKey(s)) || 'null'); } catch { return null; } };
+  const saveSync = (s, o) => { try { localStorage.setItem(syncKey(s), JSON.stringify(o)); } catch { /* ignore */ } };
   async function loadSubs(force) {
     const s = subs[curSub];
     $('#plSubs')?.classList.toggle('on', !!s);
@@ -192,13 +203,44 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
     if (tok !== subTok) return;                 // another track was picked meanwhile
     cues = list; paintSub();
     if (!list.length && !s.ai) osd('This subtitle file is empty or couldn\'t be read', 3000);
+    // Downloaded or hand-picked files are often timed for another version: match them to the dialogue once
+    else if (!s.ai && !s.builtIn && !savedSync(s) && S.settings?.subAutoSync !== false && (s.isNew || s.picked || /download/i.test(s.label))) syncToDialogue(true);
   }
-  function selectSub(i) { curSub = i; loadSubs(); }
+  function selectSub(i, force) {
+    curSub = i;
+    const sv = subs[i] && savedSync(subs[i]);
+    subOffset = sv?.offset || 0; subRatio = sv?.ratio || 1;
+    loadSubs(force);
+  }
+  let syncing = false;
+  async function syncToDialogue(auto) {
+    closeMenu();
+    const s = subs[curSub];
+    if (!s || !cues.length) return auto || osd('Pick subtitles first', 2000);
+    if (!info?.canConvert && !api.speechMap) return auto || osd('This needs the converter, which isn\'t available here', 3000);
+    if (syncing) return;
+    syncing = true;
+    const tok = subTok, track = aud.ext ? 0 : aud.track;
+    osd(auto ? 'Matching the subtitles to the dialogue…' : 'Listening for the dialogue… (the first time takes a little while)', 60000);
+    const offProg = api.onSpeechProgress?.(p => { if (tok === subTok) osd(`Listening for the dialogue… ${p}%`, 60000); });
+    try {
+      const m = await api.speechMap(data.file, track, info?.audio?.[track]?.channels || '');
+      if (tok !== subTok || !isOpen()) return;
+      const r = SubSync.sync(cues, m.data, m.step);
+      if (!r.confident) { osd(auto ? 'Couldn\'t match these subtitles to the dialogue. Use Delay if they\'re off.' : 'Couldn\'t match these subtitles to the dialogue. They may be for a different version of the video.', 4500); return; }
+      if (r.ratio === 1 && Math.abs(r.offset) < 0.25) { subOffset = 0; subRatio = 1; saveSync(s, { offset: 0, ratio: 1 }); osd('Subtitles already match the dialogue ✓', 2500); return; }
+      subOffset = r.offset; subRatio = r.ratio; saveSync(s, { offset: r.offset, ratio: r.ratio });
+      paintSub();
+      osd(`Subtitles synced to the dialogue (${r.offset > 0 ? '+' : ''}${r.offset.toFixed(1)} s${r.ratio !== 1 ? ', frame rate fixed' : ''}) ✓`, 3500);
+      if (menu?.dataset.kind === 'subs') subsMenu();
+    } catch (e) { osd(String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 4000); }
+    finally { syncing = false; offProg?.(); }
+  }
   function paintSub() {
     const box = $('#plCues', L); if (!box) return;
     let html = '';
     if (cues.length && v) {
-      const t = T() - subOffset;
+      const t = (T() - subOffset) / subRatio;
       let lo = 0, hi = cues.length;              // first cue starting after t
       while (lo < hi) { const mid = (lo + hi) >> 1; if (cues[mid].s <= t) lo = mid + 1; else hi = mid; }
       const on = [];
@@ -210,6 +252,7 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
   function subLoop() { if (!isOpen()) { subRaf = 0; return; } paintSub(); subRaf = requestAnimationFrame(subLoop); }
   function shiftSubs(delta) {
     subOffset = Math.round((subOffset + delta) * 10) / 10;
+    if (subs[curSub]) saveSync(subs[curSub], { offset: subOffset, ratio: subRatio });
     paintSub();
     osd(`Subtitle delay ${subOffset > 0 ? '+' : ''}${subOffset.toFixed(1)}s`);
     if (menu?.dataset.kind === 'subs') subsMenu();
@@ -262,14 +305,14 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
       // keep AI subtitles and files you loaded yourself; add whatever is new
       const extra = subs.filter(x => (x.ai || x.picked) && !found.some(f => f.url === x.url));
       subs = [...found, ...extra];
-      if (fresh) { subCache.delete(fresh.url); curSub = subs.findIndex(x => x.url === fresh.url); loadSubs(true); osd(`Downloaded and showing: ${fresh.label}`, 3000); }
+      if (fresh) { subCache.delete(fresh.url); selectSub(subs.findIndex(x => x.url === fresh.url), true); osd(`Downloaded and showing: ${fresh.label}`, 3000); }
       else { if (curSub >= subs.length) curSub = subs.length - 1; loadSubs(); osd('No other matching subtitles found. Try Delay to fix timing.', 3500); }
     } catch (e) { osd(String(e.message || e).replace(/^.*?Error: /, ''), 4000); }
   }
   async function loadFile() {
     closeMenu();
     const s = await api.addSubtitleFile(data.file);
-    if (s) { s.picked = true; subCache.delete(s.url); subs.push(s); curSub = subs.length - 1; loadSubs(true); osd(`Loaded ${s.label}`); }
+    if (s) { s.picked = true; subCache.delete(s.url); subs.push(s); selectSub(subs.length - 1, true); osd(`Loaded ${s.label}`); }
   }
 
   /* ---------- Menus ---------- */
@@ -285,6 +328,7 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
     openMenu('subs', `<h4>Subtitles</h4>
       <button class="opt ${curSub < 0 ? 'sel' : ''}" data-s="-1">${icon('check')}Off</button>
       ${subs.map((s, i) => `<button class="opt ${i === curSub ? 'sel' : ''}" data-s="${i}">${icon('check')}<span>${esc(s.label)}</span></button>`).join('')}
+      ${curSub >= 0 && !subs[curSub]?.ai ? `<button class="opt" data-a="sync">${icon('sparkle')}<span>Sync to dialogue${subRatio !== 1 || subOffset ? ` <small class="num">(${subOffset > 0 ? '+' : ''}${subOffset.toFixed(1)} s)</small>` : ''}</span></button>` : ''}
       <button class="opt" data-a="online">${icon('search')}${subs.some(s => /downloaded/i.test(s.label)) ? 'Wrong or out of sync? Try another download' : 'Find subtitles online'}</button>
       <button class="opt" data-a="file">${icon('folder')}Load from file…</button>
       <h4>Offline AI</h4>
@@ -299,6 +343,7 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.s !== undefined) { selectSub(+b.dataset.s); subsMenu(); }
       if (b.dataset.a === 'online') findOnline();
+      if (b.dataset.a === 'sync') syncToDialogue(false);
       if (b.dataset.a === 'file') loadFile();
       if (b.dataset.a === 'ai' || b.dataset.a === 'ai-tr') startAi(b.dataset.a === 'ai-tr');
       if (b.dataset.a === 'ai-stop' && aiJob) { api.sttCancel(aiJob.id); aiJob = null; subsMenu(); }
@@ -345,6 +390,21 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
     if (!extAudio.some(x => x.enc === f.enc)) extAudio.push(f);
     setAudio({ ext: f.enc, label: f.label, picked: true });
   }
+  let ddT = 0;
+  function shiftDev(d) {
+    if (!canSwitch()) return osd('Sound sync needs the converter, which isn\'t available here', 2500);
+    const val = DevDelay.set(DevDelay.get() + d);
+    osd(`${DevDelay.short()}: sound ${val === 0 ? 'in sync' : DevDelay.fmt(val)}`, 1800);
+    clearTimeout(ddT); ddT = setTimeout(applyDev, 450);
+    if (menu?.dataset.kind === 'audio') { const o = $('[data-ddout]', menu); if (o) o.textContent = DevDelay.fmt(val); }
+  }
+  // the speakers changed, or their delay did: restart the stream with the new total, or go back to plain playback
+  function applyDev() {
+    if (!isOpen() || !info) return;
+    if (txs) return startTx(txs.mode, T(), txs.audio);
+    if (AD() && info.canConvert) startTx(info.video && !info.videoOk && info.video.codec !== 'hevc' ? 'full' : 'audio', T(), aud.track);
+  }
+  window.DevDelay?.onChange(() => { if (!isOpen()) return; const dd = DevDelay.get(); osd(`Sound: ${DevDelay.short()}${dd ? ' · ' + DevDelay.fmt(dd) : ''}`, 2500); applyDev(); });
   function audioMenu() {
     const nativeOnly = !canSwitch();
     const native = nativeOnly && v.audioTracks && v.audioTracks.length > 1;
@@ -358,7 +418,9 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
       ${(nativeOnly ? at.length : list.length) < 2 ? `<p class="opt-hint">Only one audio track in this file.</p>` : ''}
       ${nativeOnly ? '' : `<button class="opt" data-a="audfile">${icon('folder')}Load audio from file…</button>`}
       ${(nativeOnly ? at.length : list.length) < 2 ? `<p class="opt-hint">No dub? Make English subtitles from the original sound, or load an audio file above.</p><button class="opt" data-a="aisubs">${icon('sparkle')}Make English subtitles from the audio</button>` : ''}
-      ${nativeOnly ? '' : `<div class="stepper"><span>Sync (&lt; &gt;)</span><div><button data-ad="-0.05" aria-label="Sound earlier">−</button><output class="num" data-aout>${fmtAd()}</output><button data-ad="0.05" aria-label="Sound later">+</button></div></div>
+      ${nativeOnly ? '' : `<div class="stepper"><span>This video (&lt; &gt;)</span><div><button data-ad="-0.05" aria-label="Sound earlier">−</button><output class="num" data-aout>${fmtAd()}</output><button data-ad="0.05" aria-label="Sound later">+</button></div></div>
+      ${window.DevDelay ? `<div class="stepper" title="Saved for this device and used for every video"><span>${esc(DevDelay.short())}</span><div><button data-dd="-0.05" aria-label="Sound earlier on this device">−</button><output class="num" data-ddout>${DevDelay.fmt(DevDelay.get())}</output><button data-dd="0.05" aria-label="Sound later on this device">+</button></div></div>
+      <button class="opt" data-a="calib">${icon('headphones')}<span>Sync sound for this device…</span></button>` : ''}
       <button class="opt ${aud.boost ? 'sel' : ''}" data-a="dlg">${icon('check')}<span>Dialogue boost <small>(louder speech, quieter explosions)</small></span></button>`}
       <h4>Speed</h4>${speeds.map(s => `<button class="opt ${v.playbackRate === s ? 'sel' : ''}" data-sp="${s}">${icon('check')}<span class="num">${s === 1 ? 'Normal' : s + '×'}</span></button>`).join('')}
       ${ctx?.item?.type === 'tv' ? `<h4>Skip intro for this show</h4>
@@ -372,6 +434,8 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
       if (b.dataset.at) { at.forEach((t, i) => { t.enabled = i === +b.dataset.at; }); audioMenu(); }
       if (b.dataset.c) { const c = list.find(x => x.key === b.dataset.c); if (c) { closeMenu(); setAudio(c); } }
       if (b.dataset.ad) shiftAudio(+b.dataset.ad);
+      if (b.dataset.dd) shiftDev(+b.dataset.dd);
+      if (b.dataset.a === 'calib') { closeMenu(); const was = !v.paused; v.pause(); DevDelay.calibrate(() => { osd(`${DevDelay.short()}: sound ${DevDelay.fmt(DevDelay.get())}`, 2500); applyDev(); }); if (was) { const w = setInterval(() => { if (!document.querySelector('.dd-cal')) { clearInterval(w); v.play().catch(() => {}); } }, 300); } }
       if (b.dataset.a === 'audfile') loadAudioFile();
       if (b.dataset.a === 'dlg') { closeMenu(); toggleBoost(); }
       if (b.dataset.a === 'aisubs') { closeMenu(); startAi(true); }
