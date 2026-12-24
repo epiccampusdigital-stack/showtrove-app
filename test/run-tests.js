@@ -54,5 +54,30 @@ t('subtitles: ASS drawings are dropped', () => {
   assert.ok(v.includes('Real words') && !v.includes('m 0 0'));
 });
 
+t('subtitle sync: finds a shift and a 25/23.976 frame-rate mix-up', () => {
+  const SubSync = require('../src/renderer/subsync');
+  // speech map: talking in bursts; subtitles timed 3.2 s early and for the wrong frame rate
+  const map = new Uint8Array(6000); let rng = 3; const r = () => (rng = (rng * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const cues = []; for (let x = 20; x < 560; x += 2 + r() * 6) { const d = 1 + r() * 3; for (let i = Math.round(x * 10); i < Math.round((x + d) * 10); i++) map[i] = 220; const R = 25 / 23.976; cues.push({ s: (x - 3.2) / R, e: (x + d - 3.2) / R }); x += d; }
+  const out = SubSync.sync(cues, map, 0.1);
+  assert.ok(out.confident); assert.ok(Math.abs(out.offset - 3.2) < 0.15, 'offset ' + out.offset); assert.ok(Math.abs(out.ratio - 25 / 23.976) < 1e-6);
+});
+t('lyrics: LRC with several stamps and an offset', () => {
+  const { parseLrc } = require('../src/main/lyrics');
+  const l = parseLrc('[offset:+500]\n[00:12.30][01:02.50]Hello <00:13.00>world\n[00:05.00]Start');
+  assert.deepStrictEqual(l.map(x => [x.t, x.text]), [[4.5, 'Start'], [11.8, 'Hello world'], [62, 'Hello world']]);
+});
+t('read-along: transcript with mistakes lines up with the book', () => {
+  const RA = require('../src/renderer/readalong');
+  const W = 'river lantern quiet morning harbor stone garden letter window shadow winter silver captain journey promise music orchard bridge candle forest'.split(' ');
+  let rng = 9; const r = () => { rng ^= rng << 13; rng ^= rng >>> 17; rng ^= rng << 5; return (rng >>> 0) / 4294967296; };
+  const blocks = Array.from({ length: 60 }, (_, i) => ({ id: '0.' + i, text: Array.from({ length: 40 }, () => W[Math.floor(r() * W.length)]).join(' ') }));
+  const bk = RA.bookWords(blocks), segs = [];
+  for (let w = 0, t = 0; w < bk.words.length; w += 12, t += 4.6) segs.push({ s: t, t: bk.words.slice(w, w + 12).map(x => r() < 0.1 ? 'uh' : x).join(' ') });
+  const map = RA.align(bk, [{ path: 'a', segs }]);
+  assert.ok(Math.abs(RA.wordAt(map, 'a', 46.05) - 120) < 4);
+  assert.ok(Math.abs(RA.timeAt(map, ['a'], 600).t - 230) < 3);
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -1831,3 +1831,13 @@ body.compact #playerLayer.mini .pl-cues span { font-size: clamp(12px, 4.2vw, 22p
 .np-lyrics .ly-gap { opacity: .6; }
 .np-lyrics .ly-plain { padding: 8px 12px; font-size: 18px; line-height: 1.7; color: oklch(1 0 0 / .85); }
 .ly-hint { padding: 16px 12px; }
+
+/* Read along */
+.rd-hl { background: oklch(0.93 0.13 100 / .55); border-radius: 4px; box-shadow: 0 0 0 4px oklch(0.93 0.13 100 / .55); -webkit-box-decoration-break: clone; box-decoration-break: clone; transition: background 300ms, box-shadow 300ms; }
+.reader.theme-night .rd-hl { background: oklch(0.45 0.09 100 / .5); box-shadow: 0 0 0 4px oklch(0.45 0.09 100 / .5); }
+.reader.listening .rd-page [data-rb] { cursor: pointer; }
+.reader.listening .rd-page [data-rb]:hover:not(.rd-hl) { background: oklch(0.6 0 0 / .1); border-radius: 4px; }
+.rd-listen.on { background: var(--accent, #A6FF00); color: #0B0B0B; }
+.rd-listen.wait { animation: rdwait 1.2s ease-in-out infinite; }
+@keyframes rdwait { 50% { opacity: .45; } }
+.npf-read { justify-self: center; margin-top: 8px; display: inline-flex; align-items: center; gap: 8px; }

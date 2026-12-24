@@ -855,6 +855,7 @@ const AP = (() => {
       const tb = e.target.closest('[data-tab]'); if (tb) { npTab = tb.dataset.tab; userScrollT = 0; paintFull(); return; }
       const tx2 = e.target.closest('[data-tx]'); if (tx2) { el.currentTime = +tx2.dataset.tx; userScrollT = 0; el.play(); return; }
       const c = e.target.closest('[data-ch]'); if (c) { const ch = chapterList()[+c.dataset.ch]; if (queue.length > 1) load(ch.i); else el.currentTime = ch.start; }
+      const rb = e.target.closest('[data-readbook]'); if (rb) { closeFull(); Reader.openBook(rb.dataset.readbook, { listen: true }); return; }
       if (e.target.closest('[data-full-close]')) closeFull();
     });
     full.addEventListener('pointerdown', e => { const r = e.target.closest('[data-np="seek"]'); if (r) scrub(e, r); });
@@ -863,6 +864,8 @@ const AP = (() => {
   }
   function fullKeys(e) { if (e.key === 'Escape') { e.stopPropagation(); closeFull(); } else if (e.key === ' ' && e.target.tagName !== 'INPUT') { e.preventDefault(); el.paused ? el.play() : el.pause(); } }
   function closeFull() { if (!full) return; full.classList.add('out'); const f = full; full = null; removeEventListener('keydown', fullKeys, true); setTimeout(() => f.remove(), 300); }
+  // the EPUB of the audiobook playing, if it's in Books
+  const ebookFor = c => { if (!window.RD?.books?.length || !window.ReadAlong) return null; let best = null, sc = 0; for (const e of RD.books) { if (e.kind !== 'epub') continue; const x = ReadAlong.sameBook({ title: c.title, author: c.author }, e); if (x > sc) { sc = x; best = e; } } return sc >= 0.75 ? best : null; };
   const mtabs = () => `<div class="npf-tabs"><button data-mtab="next" class="${musicTab !== 'lyrics' ? 'on' : ''}">Up next</button><button data-mtab="lyrics" class="${musicTab === 'lyrics' ? 'on' : ''}">Lyrics</button></div>`;
   function paintFull() {
     if (!full) return;
@@ -891,6 +894,7 @@ const AP = (() => {
           <button class="np-play" data-np="toggle" aria-label="Play or pause">${icon(el.paused ? 'play' : 'pause')}</button>
           ${book ? `<button class="icon-btn" data-np="f30" aria-label="Forward 30 seconds">${icon('fwd30')}</button>` : `<button class="icon-btn" data-np="next" aria-label="Next">${icon('next')}</button><button class="icon-btn ${repeat !== 'off' ? 'on' : ''}" data-np="repeat" aria-label="Repeat">${icon(repeat === 'one' ? 'repeat1' : 'repeat')}</button>`}
         </div>
+        ${book && ebookFor(ctx) ? `<button class="np-pill npf-read" data-readbook="${esc(ebookFor(ctx).id)}">${icon('book')}Read along in the book</button>` : ''}
         ${book ? `<div class="npf-extra"><button class="np-pill" data-np="speed">${fmtSpeed(ctx.speed)}</button><button class="np-pill ${sleepEnd || sleepChapter !== false ? 'on' : ''}" data-np="sleep">${icon('moon')}${sleepEnd ? `${Math.ceil((sleepEnd - Date.now()) / 60000)} min` : sleepChapter !== false ? 'End of chapter' : 'Sleep'}</button></div>` : ''}
       </div>
       <aside class="npf-side">${side}</aside>`;
@@ -932,7 +936,12 @@ const AP = (() => {
     else if (c.cmd === 'prev') ctx.book ? skip(-30) : prev();
     else if (c.cmd === 'stop') stop();
   }
-  return { refreshText, state, remote, queueAdd, queueMenu, playList, playBook, toggle: () => (el.paused ? el.play() : el.pause()), get current() { return cur(); }, get playing() { return !el.paused; }, stop };
+  // jump to a spot in the audiobook playing (read-along: clicking a paragraph)
+  function seekTo(path, t) {
+    const i = queue.findIndex(q => q.path === path); if (i < 0) return;
+    if (i === idx) { el.currentTime = t; el.play().catch(() => {}); } else load(i, t);
+  }
+  return { refreshText, state, remote, queueAdd, queueMenu, playList, playBook, seekTo, toggle: () => (el.paused ? el.play() : el.pause()), get current() { return cur(); }, get playing() { return !el.paused; }, get time() { return el.currentTime || 0; }, get bookId() { return ctx.book || null; }, stop };
 })();
 window.AP = AP;
 window.audioView = audioView;
