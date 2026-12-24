@@ -78,7 +78,7 @@ contextBridge.exposeInMainWorld('api', {
   readOpen: id => ipcRenderer.invoke('read-open', id),
   readProgress: (id, p) => ipcRenderer.invoke('read-progress', id, p),
   compactOpts: o => ipcRenderer.invoke('compact-opts', o),
-  txSync: (f, at, audio, mode) => ipcRenderer.invoke('tx-sync', f, at, audio, mode),
+  txSync: (f, at, audio, mode, ext) => ipcRenderer.invoke('tx-sync', f, at, audio, mode, ext),
   audioExternals: (f) => ipcRenderer.invoke('audio-externals', f),
   pickAudioFile: (f) => ipcRenderer.invoke('pick-audio-file', f),
   sttState: () => ipcRenderer.invoke('stt-state'),

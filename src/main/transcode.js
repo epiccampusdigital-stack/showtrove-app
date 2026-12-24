@@ -113,14 +113,16 @@ function findExternalAudio(file) {
 const LANGS = { eng: 'English', sin: 'Sinhala', tam: 'Tamil', hin: 'Hindi', jpn: 'Japanese', kor: 'Korean', chi: 'Chinese', zho: 'Chinese', spa: 'Spanish', fre: 'French', fra: 'French', ger: 'German', deu: 'German', ita: 'Italian', rus: 'Russian', por: 'Portuguese', ara: 'Arabic', tel: 'Telugu', mal: 'Malayalam', und: '' };
 const langName = c => (c && LANGS[c] !== undefined ? LANGS[c] : c || '');
 
-/* Where a stream really begins, and how far its sound lags the picture.
-   Many MKV/MP4 files start their audio a fraction of a second after the video (or before it). Other players honour that;
-   the converter used to start both at zero, which put the sound early/late. We read the first video and audio packet
-   times after the same seek, and the stream later shifts the sound by the difference.
-   start = the keyframe the copy actually begins at (so the player's clock and subtitles line up after a seek). */
+/* Sync for the converted stream, worked out from the first packets after the same seek.
+   The fragmented MP4 we send starts every track at zero, so the file's own gaps are lost unless we put them back:
+   - the copied picture begins at the keyframe before the seek (V), shown after its decode delay (Pv)
+   - the sound is cut exactly at the seek, or begins later if the file's sound starts later (A)
+   - the AAC encoder adds 1024 samples of silence at the front (Pa)
+   delta = how much to delay the sound so both line up; start = the file time the player's clock 0 stands for.
+   Checked by measuring a beep against a flash in Chrome, with and without seeks. */
 const startCache = new Map();
-function analyzeStart(file, ss = 0, audio = 0) {
-  const key = `${file}|${ss.toFixed(2)}|${audio}`;
+function analyzeStart(file, ss = 0, audio = 0, { mode = 'audio', ext = false } = {}) {
+  const key = `${file}|${ss.toFixed(2)}|${audio}|${mode}|${ext ? 1 : 0}`;
   if (startCache.has(key)) return startCache.get(key);
   const p = new Promise(resolve => {
     const fallback = { start: ss, delta: 0 };
@@ -128,20 +130,28 @@ function analyzeStart(file, ss = 0, audio = 0) {
     const args = ['-hide_banner', '-loglevel', 'error', '-nostdin'];
     if (ss > 0) args.push('-ss', String(ss));
     args.push('-copyts', '-i', file, '-map', '0:v:0?', '-map', `0:a:${audio}?`, '-c', 'copy', '-frames:v', '60', '-f', 'framecrc', '-');
-    execFile(ffmpegPath, args, { timeout: 20000, maxBuffer: 1 << 20, windowsHide: true }, (_e, out = '') => {
-      const tb = {}, type = {}, first = {};
+    execFile(ffmpegPath, args, { timeout: 20000, maxBuffer: 4 << 20, windowsHide: true }, (_e, out = '') => {
+      const tb = {}, type = {}, first = {}, rate = {};
       for (const line of String(out).split('\n')) {
         let m = line.match(/^#tb (\d+): (\d+)\/(\d+)/); if (m) { tb[m[1]] = +m[2] / +m[3]; continue; }
         m = line.match(/^#media_type (\d+): (\w+)/); if (m) { type[m[1]] = m[2]; continue; }
-        m = line.match(/^(\d+),\s*(-?\d+),\s*(-?\d+),/); // stream, dts, pts, …
-        if (m && first[m[1]] === undefined && tb[m[1]]) first[m[1]] = +m[3] * tb[m[1]];
+        m = line.match(/^#sample_rate (\d+): (\d+)/); if (m) { rate[m[1]] = +m[2]; continue; }
+        m = line.match(/^(\d+),\s*(-?\d+),\s*(-?\d+),\s*(\d+),/); // stream, dts, pts, duration, …
+        if (m && first[m[1]] === undefined && tb[m[1]]) first[m[1]] = { dts: +m[2] * tb[m[1]], pts: +m[3] * tb[m[1]], dur: +m[4] * tb[m[1]] };
       }
-      const v = Object.keys(first).find(k => type[k] === 'video'), a = Object.keys(first).find(k => type[k] === 'audio');
-      const vp = v !== undefined ? first[v] : null, ap = a !== undefined ? first[a] : null;
-      const start = ss > 0 && vp !== null ? Math.max(0, Math.min(ss, vp)) : ss;
-      let delta = vp !== null && ap !== null ? ap - vp : 0;
-      if (!isFinite(delta) || Math.abs(delta) < 0.03 || Math.abs(delta) > 5) delta = 0;
-      resolve({ start, delta });
+      const vk = Object.keys(first).find(k => type[k] === 'video'), ak = Object.keys(first).find(k => type[k] === 'audio');
+      if (vk === undefined) return resolve(fallback);
+      const fv = first[vk];
+      const full = mode === 'full';
+      const trimmed = full && ss > 0;
+      const V = trimmed ? Math.max(ss, fv.pts) : fv.pts;           // copy: the keyframe before the seek; full: cut exactly at the seek
+      // copy: decode delay of the copied picture; full (encoded without B-frames): after a cut Chrome shows it one frame later
+      const Pv = full ? (trimmed ? Math.max(0, Math.min(0.1, fv.dur || 0.04)) : 0) : Math.max(0, Math.min(1, fv.pts - fv.dts));
+      const A = ext ? ss : ak !== undefined ? Math.max(ss, first[ak].pts) : V;
+      const Pa = 1024 / ((ak !== undefined && rate[ak]) || 48000);
+      let delta = A - V + Pv - Pa;
+      if (!isFinite(delta) || Math.abs(delta) > 15) delta = 0;
+      resolve({ start: V - Pv, delta: Math.round(delta * 1000) / 1000 });
     });
   });
   if (startCache.size > 200) startCache.clear();
@@ -161,7 +171,7 @@ function stream(file, { ss = 0, audio = 0, mode = 'audio', slot = 'local', maxWi
   args.push('-i', file);
   if (ext) { if (ss > 0) args.push('-ss', String(ss)); args.push('-i', ext); }
   args.push('-map', '0:v:0?', '-map', ext ? '1:a:0?' : `0:a:${audio}?`, '-sn', '-dn');
-  if (mode === 'full') args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-vf', `scale='min(${maxWidth},iw)':-2`, '-g', '96');
+  if (mode === 'full') args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-bf', '0', '-pix_fmt', 'yuv420p', '-vf', `scale='min(${maxWidth},iw)':-2`, '-g', '96');
   else args.push('-c:v', 'copy');
   // Sound filters: a sync shift (late sound: delay=-0.2 plays it earlier, early sound: delay=+0.2 holds it back)
   // and Dialogue boost: lift quiet speech, tame loud effects (compress the dynamics, then make up the gain)

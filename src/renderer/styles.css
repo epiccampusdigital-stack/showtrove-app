@@ -1763,3 +1763,13 @@ body.compact #playerLayer.mini:hover .pl-pop-top, body.compact #playerLayer.mini
 .card .meta b, .acard b, .rd-card b, .np-title { white-space: nowrap; }
 .toast { max-width: min(520px, calc(100vw - 48px)); overflow-wrap: anywhere; }
 @media (max-width: 1100px) { .upd-pill span { display: none; } .upd-pill { padding: 0 11px; } }
+
+/* Subtitles drawn by Showtrove: bottom-centre, max two lines, lifted above the controls while they show */
+.pl-cues { position: absolute; left: 6%; right: 6%; bottom: 128px; z-index: 3; text-align: center; pointer-events: none; transition: bottom 220ms ease; }
+.player-layer.idle .pl-cues { bottom: 6%; }
+.pl-cues span { display: inline; font: 600 var(--sub-size, 30px)/1.32 var(--font-ui); color: #fff; background: oklch(0 0 0 / .5); padding: .06em .42em; border-radius: .25em; -webkit-box-decoration-break: clone; box-decoration-break: clone; text-shadow: 0 1px 3px #000, 0 0 2px #000; overflow-wrap: anywhere; }
+#playerLayer.mini .pl-cues { bottom: 40px; left: 4%; right: 4%; }
+#playerLayer.mini .pl-cues span { font-size: 14px; }
+body.compact #playerLayer.mini .pl-cues { bottom: 12px; }
+body.compact #playerLayer.mini .pl-cues span { font-size: clamp(12px, 4.2vw, 22px); }
+.player-layer video::cue { opacity: 0; }

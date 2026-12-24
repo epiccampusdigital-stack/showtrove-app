@@ -10,8 +10,9 @@ const Player = (() => {
   let aud = { track: 0, ext: null, delay: 0, boost: false }, extAudio = [];
   const LANG3 = { en: ['eng'], ja: ['jpn'], si: ['sin'], ta: ['tam'], hi: ['hin'], ko: ['kor'], zh: ['chi', 'zho'], es: ['spa'], fr: ['fre', 'fra'], de: ['ger', 'deu'], it: ['ita'], ru: ['rus'], pt: ['por'], ar: ['ara'], te: ['tel'], ml: ['mal'] };
   const audKey = () => 'st-aud:' + (data?.file || '');
-  const saveAud = () => { try { localStorage.setItem(audKey(), JSON.stringify(aud)); } catch { /* ignore */ } };
-  const loadAud = () => { try { return JSON.parse(localStorage.getItem(audKey()) || 'null'); } catch { return null; } };
+  const saveAud = () => { try { localStorage.setItem(audKey(), JSON.stringify({ ...aud, v: 2 })); } catch { /* ignore */ } };
+  // A delay saved before 1.7.3 was set to work around the old sync bug, so it's dropped once
+const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()) || 'null'); if (a && a.v !== 2) { a.delay = 0; } if (a) delete a.v; return a; } catch { return null; } };
   const audLabel = () => aud.ext ? (extAudio.find(x => x.enc === aud.ext)?.label || aud.extLabel || 'Extra audio') : (info?.audio?.[aud.track]?.label || `Track ${aud.track + 1}`);
   const T = () => (txs ? txs.offset : 0) + (v?.currentTime || 0);
   const D = () => txs ? (info?.duration || 0) : ((isFinite(v?.duration) && v.duration) || info?.duration || 0);
@@ -35,11 +36,11 @@ const Player = (() => {
       txs.offset = start;
       v.addEventListener('loadedmetadata', () => { v.playbackRate = rate; }, { once: true });
       v.src = `${info.txBase}?m=${mode}&ss=${at.toFixed(2)}&a=${audio}${aud.ext ? `&ext=${aud.ext}` : ''}${aud.delay ? `&d=${aud.delay}` : ''}${aud.boost ? '&dlg=1' : ''}`;
-      loadSubs();
+      paintSub();
       v.play().catch(() => {});
     };
-    if (mode === 'full' || aud.ext || !api?.txSync) { go(at); return true; }
-    Promise.resolve(api.txSync(data.file, at, audio, mode)).then(r => go(r && isFinite(r.start) ? r.start : at), () => go(at));
+    if (!api?.txSync) { go(at); return true; }
+    Promise.resolve(api.txSync(data.file, at, audio, mode, !!aud.ext)).then(r => go(r && isFinite(r.start) ? r.start : at), () => go(at));
     return true;
   }
 
@@ -54,6 +55,7 @@ const Player = (() => {
       <video id="pv" preload="auto" crossorigin="anonymous"></video>
       <div class="pl-spinner" id="plSpin"></div>
       <div class="pl-flash" id="plFlash"></div>
+      <div class="pl-cues" id="plCues" aria-live="off"></div>
       <div class="pl-osd" id="plOsd"></div>
       <button class="pl-skip" id="plSkip" hidden>${icon('skip')}<span>Skip intro</span></button>
       <div class="pl-top"><button class="icon-btn" id="plBack" aria-label="Close player">${icon('left', 'lg')}</button><h2>${esc(d.title)}</h2></div>
@@ -83,7 +85,8 @@ const Player = (() => {
     L.style.setProperty('--sub-size', subSize + 'px');
     $('#plVol').value = v.volume;
     v.src = d.src;
-    loadSubs();
+    subHtml = ''; cues = []; loadSubs();
+    if (!subRaf) subRaf = requestAnimationFrame(subLoop);
     // Look inside the file: formats Chromium can't play get converted right away (no silent first seconds)
     api.audioExternals(d.file).then(x => { extAudio = x || []; }).catch(() => {});
     api.probe(d.file).then(async p => {
@@ -104,11 +107,6 @@ const Player = (() => {
       }
       if (p.video && !p.videoOk && p.video.codec !== 'hevc') { osd('Converting this video so it plays here…', 3000); startTx('full', resumed ? T() : d.start || 0); }
       else if (!p.audioOk) { osd(`Converting ${p.audio[0]?.codec?.toUpperCase() || ''} sound…`, 2500); startTx('audio', resumed ? T() : d.start || 0); }
-      else if (api.txSync) {
-        // Auto audio sync: the file's own sound may start later/earlier than its picture. Chromium ignores that, other players don't.
-        const r = await api.txSync(d.file, 0, 0, 'audio').catch(() => null);
-        if (r && Math.abs(r.delta) > 0.06 && !txs && isOpen()) { osd(`Auto-synced sound (${r.delta > 0 ? '+' : ''}${Math.round(r.delta * 1000)} ms)`, 3000); startTx('audio', resumed ? T() : v.currentTime || d.start || 0); }
-      }
     }).catch(() => {});
     v.addEventListener('loadedmetadata', () => {
       if (d.start && !resumed && !txs) { v.currentTime = d.start; osd(`Resumed from ${fmtTime(d.start)}`); }
@@ -149,32 +147,70 @@ const Player = (() => {
     wake();
   }
 
-  /* ---------- Subtitles ---------- */
-  function loadSubs() {
-    $$('track', v).forEach(t => t.remove());
-    subs.forEach((s, i) => {
-      const t = document.createElement('track');
-      t.kind = 'subtitles'; t.label = s.label; t.srclang = s.lang || 'und'; t.src = s.url;
-      v.append(t);
-      t.addEventListener('load', () => applyOffset(t.track, subOffset, true));
-      if (i === curSub) t.default = true;
-    });
-    setTimeout(selectSub.bind(null, curSub), 50);
+  /* ---------- Subtitles ----------
+     Drawn by Showtrove, not by the browser: always at the bottom, never more than two lines, the delay applied live,
+     and timed against the real position in the file (so converted streams and seeks can't knock them out). */
+  const subCache = new Map();
+  let cues = [], subTok = 0, subRaf = 0, subHtml = '';
+  const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', lrm: '', rlm: '' };
+  function cueText(raw) {
+    return raw.split('\n').map(line => {
+      const keep = line.replace(/<(\/?)(i|b|u)(?:\.[^>]*)?>/gi, '\u0001$1$2\u0002')   // italic, bold, underline survive
+        .replace(/<[^>]*>/g, '')                                                   // voices, classes, karaoke times go
+        .replace(/&(amp|lt|gt|quot|apos|nbsp|lrm|rlm);/g, (_, e) => ENT[e]);
+      return esc(keep).replace(/\u0001(\/?)(i|b|u)\u0002/gi, '<$1$2>');
+    }).filter(l => l.trim()).join('<br>');
   }
-  function selectSub(i) {
-    curSub = i;
-    [...v.textTracks].forEach((t, k) => { t.mode = k === i ? 'showing' : 'disabled'; });
-    $('#plSubs')?.classList.toggle('on', i >= 0);
+  function parseVtt(txt) {
+    const sec = t => { const p = t.replace(',', '.').split(':').map(Number); return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1]; };
+    const out = [];
+    for (const block of String(txt).replace(/\r\n?/g, '\n').split(/\n{2,}/)) {
+      const lines = block.split('\n');
+      const k = lines.findIndex(l => l.includes('-->'));
+      if (k < 0) continue;
+      const m = lines[k].match(/((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})\s*-->\s*((?:\d+:)?\d{1,2}:\d{2}[.,]\d{1,3})/);
+      if (!m) continue;
+      const html = cueText(lines.slice(k + 1).join('\n'));
+      const st = sec(m[1]), en = sec(m[2]);
+      if (html && en > st) out.push({ s: st, e: en, html });
+    }
+    return out.sort((x, y) => x.s - y.s);
   }
-  function applyOffset(track, delta, fresh) {
-    if (!track?.cues) return;
-    const d = fresh ? subOffset - (txs ? txs.offset : 0) : delta;
-    if (!d) return;
-    for (const c of [...track.cues]) { c.startTime = Math.max(0, c.startTime + d); c.endTime = Math.max(0, c.endTime + d); }
+  async function loadSubs(force) {
+    const s = subs[curSub];
+    $('#plSubs')?.classList.toggle('on', !!s);
+    const tok = ++subTok;
+    if (!s) { cues = []; paintSub(); return; }
+    let list = !force && !s.ai ? subCache.get(s.url) : null;
+    if (!list) {
+      try {
+        const r = await fetch(s.url + (s.url.includes('?') ? '&' : '?') + 'v=' + Date.now(), { cache: 'no-store' });
+        list = parseVtt(await r.text());
+      } catch { list = []; }
+      if (list.length && !s.ai) subCache.set(s.url, list);
+    }
+    if (tok !== subTok) return;                 // another track was picked meanwhile
+    cues = list; paintSub();
+    if (!list.length && !s.ai) osd('This subtitle file is empty or couldn\'t be read', 3000);
   }
+  function selectSub(i) { curSub = i; loadSubs(); }
+  function paintSub() {
+    const box = $('#plCues', L); if (!box) return;
+    let html = '';
+    if (cues.length && v) {
+      const t = T() - subOffset;
+      let lo = 0, hi = cues.length;              // first cue starting after t
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (cues[mid].s <= t) lo = mid + 1; else hi = mid; }
+      const on = [];
+      for (let i = lo - 1; i >= 0 && i >= lo - 40 && on.length < 2; i--) if (cues[i].e > t) on.unshift(cues[i]);
+      html = on.map(c => c.html).join('<br>');
+    }
+    if (html !== subHtml) { subHtml = html; box.innerHTML = html ? `<span>${html}</span>` : ''; }
+  }
+  function subLoop() { if (!isOpen()) { subRaf = 0; return; } paintSub(); subRaf = requestAnimationFrame(subLoop); }
   function shiftSubs(delta) {
     subOffset = Math.round((subOffset + delta) * 10) / 10;
-    [...v.textTracks].forEach(t => applyOffset(t, delta));
+    paintSub();
     osd(`Subtitle delay ${subOffset > 0 ? '+' : ''}${subOffset.toFixed(1)}s`);
     if (menu?.dataset.kind === 'subs') subsMenu();
   }
@@ -212,26 +248,28 @@ const Player = (() => {
         if (i >= 0) subs[i] = { ...subs[i], url: s.url }; else subs.push({ label: s.label, lang: 'en', ai: true, url: s.url });
         const k = subs.findIndex(x => x.ai);
         const keep = wasOn ? k : curSub;
-        curSub = keep; loadSubs();
+        curSub = keep; loadSubs(true);
         if (m.job.status === 'done') osd('AI subtitles ready ✓', 2500);
       }
     });
   }
 
   async function findOnline() {
-    closeMenu(); osd('Searching OpenSubtitles…', 4000);
+    closeMenu(); osd('Searching for subtitles online…', 6000);
     try {
       const found = await api.findSubtitles({ id: ctx.id, season: ctx.season, episode: ctx.episode });
-      const before = subs.length;
-      subs = found; curSub = Math.max(0, found.length - 1);
-      loadSubs();
-      osd(found.length > before ? 'New subtitles downloaded ✓' : 'No other matching subtitles found. Try Delay to fix timing.', 3000);
-    } catch (e) { osd(String(e.message || e).replace(/^.*?Error: /, '')); }
+      const fresh = found.find(x => x.isNew);
+      // keep AI subtitles and files you loaded yourself; add whatever is new
+      const extra = subs.filter(x => (x.ai || x.picked) && !found.some(f => f.url === x.url));
+      subs = [...found, ...extra];
+      if (fresh) { subCache.delete(fresh.url); curSub = subs.findIndex(x => x.url === fresh.url); loadSubs(true); osd(`Downloaded and showing: ${fresh.label}`, 3000); }
+      else { if (curSub >= subs.length) curSub = subs.length - 1; loadSubs(); osd('No other matching subtitles found. Try Delay to fix timing.', 3500); }
+    } catch (e) { osd(String(e.message || e).replace(/^.*?Error: /, ''), 4000); }
   }
   async function loadFile() {
     closeMenu();
     const s = await api.addSubtitleFile(data.file);
-    if (s) { subs.push(s); curSub = subs.length - 1; loadSubs(); osd(`Loaded ${s.label}`); }
+    if (s) { s.picked = true; subCache.delete(s.url); subs.push(s); curSub = subs.length - 1; loadSubs(true); osd(`Loaded ${s.label}`); }
   }
 
   /* ---------- Menus ---------- */

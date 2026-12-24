@@ -62,7 +62,7 @@ function registerProtocol() {
         return new Response(vtt, { headers: { 'Content-Type': 'text/vtt; charset=utf-8' } });
       }
       if (kind === 'sub') {
-        return new Response(await subs.loadAsVtt(dec(arg)), { headers: { 'Content-Type': 'text/vtt; charset=utf-8' } });
+        return new Response(await subs.loadAsVtt(dec(arg)), { headers: { 'Content-Type': 'text/vtt; charset=utf-8', 'Cache-Control': 'no-store' } });
       }
       if (kind === 'tx') {
         // converted stream for files the built-in player can't decode
@@ -71,7 +71,7 @@ function registerProtocol() {
         const ss = +q.get('ss') || 0, audio = +q.get('a') || 0;
         // Auto sync: keep the sound exactly as far from the picture as the file itself has it
         const fullMode = q.get('m') === 'full';
-        const auto = extArg || (fullMode && ss > 0) ? { delta: 0 } : await tx.analyzeStart(file, ss, audio);
+        const auto = await tx.analyzeStart(file, ss, audio, { mode: fullMode ? 'full' : 'audio', ext: !!extArg });
         const s = tx.stream(file, { ss, audio, mode: q.get('m') === 'full' ? 'full' : 'audio',
           ext: extArg ? dec(extArg) : null, delay: Math.max(-10, Math.min(10, (+q.get('d') || 0) + auto.delta)), boost: q.get('dlg') === '1' });
         req.signal?.addEventListener?.('abort', s.kill);
@@ -225,9 +225,9 @@ ipcMain.handle('probe', async (_e, file) => {
 });
 ipcMain.handle('stop-convert', () => tx.stopAll());
 // Where a converted stream starts after a seek (the keyframe) and how far the file's sound is offset from its picture
-ipcMain.handle('tx-sync', async (_e, file, at, audio, mode) => {
-  const r = await tx.analyzeStart(file, Math.max(0, +at || 0), +audio || 0);
-  return { start: mode === 'full' ? Math.max(0, +at || 0) : r.start, delta: r.delta };
+ipcMain.handle('tx-sync', async (_e, file, at, audio, mode, ext) => {
+  const r = await tx.analyzeStart(file, Math.max(0, +at || 0), +audio || 0, { mode: mode === 'full' ? 'full' : 'audio', ext: !!ext });
+  return { start: r.start, delta: r.delta };
 });
 // Extra audio for a video: dubs sitting next to it or in an "Audio" folder, or one the person picks
 ipcMain.handle('audio-externals', (_e, file) => tx.findExternalAudio(file).map(x => ({ ...x, enc: enc(x.path) })));
@@ -253,7 +253,8 @@ ipcMain.handle('find-subtitles', async (_e, { id, season, episode }) => {
   const t = resolveTarget(item, season, episode);
   const r = await subs.ensureSubtitles(t.file, t.ctx, store.settings, { force: true, ...(await subOpts(t.file)) });
   const emb = await builtInSubs(t.file);
-  return [...r.subs.map(s => ({ label: s.label, lang: s.lang, url: `cv://sub/${enc(s.path)}` })), ...emb];
+  // the one just downloaded is marked so the player switches to it straight away
+  return [...r.subs.map(s => ({ label: s.label, lang: s.lang, ai: !!s.ai, isNew: !!r.downloaded && s.path === r.downloaded, url: `cv://sub/${enc(s.path)}` })), ...emb];
 });
 
 ipcMain.handle('add-subtitle-file', async (_e, { file }) => {
