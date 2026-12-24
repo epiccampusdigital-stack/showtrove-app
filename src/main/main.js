@@ -254,6 +254,14 @@ async function builtInSubs(file) {
 const subTried = file => (store.data.subTried ||= {})[file] ||= [];
 const subOpts = async file => ({ duration: (await tx.probe(file).catch(() => null))?.duration || 0, tried: subTried(file), onTried: id => { subTried(file).push(id); store.save(); } });
 
+// Lyrics for the song playing (a .lrc beside it, else LRCLIB), cached
+let lyricsInst = null;
+ipcMain.handle('lyrics', async (_e, song) => {
+  lyricsInst ||= require('./lyrics').createLyrics({ dir: path.join(app.getPath('userData'), 'lyrics'), fetchImpl: (u, o) => net.fetch(u, o) });
+  if (!song?.path) return null;
+  return lyricsInst.get(song);
+});
+
 // Speech map for lining subtitles up with the dialogue (made once per video and sound track, then cached)
 ipcMain.handle('speech-map', async (_e, file, audio, channels) => {
   const info = await tx.probe(file).catch(() => null);

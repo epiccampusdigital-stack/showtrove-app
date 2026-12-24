@@ -1823,3 +1823,11 @@ body.compact #playerLayer.mini .pl-cues span { font-size: clamp(12px, 4.2vw, 22p
 .pl-thumb b { max-width: 240px; padding: 2px 8px; border-radius: 6px; background: oklch(0 0 0 / .75); font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pl-thumb b:empty { display: none; }
 #playerLayer.mini .pl-thumb { display: none; }
+
+/* Lyrics in Now playing */
+.np-lyrics .ly { margin: 0; padding: 8px 12px; border-radius: 12px; font: 700 clamp(20px, 2.1vw, 28px)/1.35 var(--font-display, inherit); letter-spacing: -0.01em; color: oklch(1 0 0 / .32); cursor: pointer; transition: color 300ms, transform 300ms var(--ease-out), background 150ms; transform-origin: left center; }
+.np-lyrics .ly:hover { background: oklch(1 0 0 / .06); }
+.np-lyrics .ly.on { color: #fff; transform: scale(1.03); }
+.np-lyrics .ly-gap { opacity: .6; }
+.np-lyrics .ly-plain { padding: 8px 12px; font-size: 18px; line-height: 1.7; color: oklch(1 0 0 / .85); }
+.ly-hint { padding: 16px 12px; }

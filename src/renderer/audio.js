@@ -507,6 +507,35 @@ const AP = (() => {
   }
   /* read-along text for audiobooks that have a transcript */
   let trSegs = null, npTab = 'chapters', userScrollT = 0, lastTx = -1;
+  // Lyrics for the song playing: { path, data } (data null = none found); musicTab: 'next' | 'lyrics'
+  let lyr = { path: null, data: undefined }, musicTab = (() => { try { return localStorage.getItem('st-np-tab') || 'next'; } catch { return 'next'; } })(), lastLy = -2;
+  async function loadLyrics() {
+    const t = cur(); if (!t || ctx.book || lyr.path === t.path) return;
+    lyr = { path: t.path, data: undefined };
+    const want = t.path;
+    let data = null;
+    try { data = await api.lyrics({ path: t.path, title: t.title, artist: t.artist, album: t.album, duration: t.duration || el.duration || 0 }); } catch { /* offline */ }
+    if (lyr.path !== want) return;
+    lyr.data = data; if (full && musicTab === 'lyrics') paintFull();
+  }
+  function lyricsHtml() {
+    const d = lyr.data;
+    if (d === undefined) return '<p class="hint ly-hint">Looking for lyrics…</p>';
+    if (!d) return '<p class="hint ly-hint">No lyrics found for this song. Put a .lrc file with the same name next to it and it shows here.</p>';
+    if (d.instrumental) return '<p class="hint ly-hint">Instrumental</p>';
+    if (d.synced?.length) return d.synced.map((l, i) => `<p class="ly" data-ly="${i}" data-tx="${l.t}">${esc(l.text) || '<span class="ly-gap">♪</span>'}</p>`).join('');
+    return `<div class="ly-plain">${esc(d.plain || '').replace(/\n/g, '<br>')}</div><p class="hint ly-hint">These lyrics aren't timed, so they don't scroll by themselves.</p>`;
+  }
+  function followLyrics() {
+    if (!full || ctx.book || musicTab !== 'lyrics' || !lyr.data?.synced?.length) return;
+    const L = lyr.data.synced, t = el.currentTime + 0.2;
+    let i = -1; for (let k = 0; k < L.length; k++) { if (L[k].t <= t) i = k; else break; }
+    if (i === lastLy) return;
+    full.querySelector('.ly.on')?.classList.remove('on');
+    const p = full.querySelector(`.ly[data-ly="${i}"]`);
+    if (p) { p.classList.add('on'); if (Date.now() - userScrollT > 4000) p.scrollIntoView({ block: 'center', behavior: lastLy < -1 ? 'auto' : 'smooth' }); }
+    lastLy = i;
+  }
   async function loadText() {
     trSegs = null; lastTx = -1;
     const b = ctx.book && findBook(ctx.book); if (!b) return;
@@ -795,7 +824,7 @@ const AP = (() => {
       const fi = root.querySelector('[data-np-fill]'); if (fi) fi.style.transform = `scaleX(${f})`;
       const kn = root.querySelector('[data-np-knob]'); if (kn) kn.style.left = `${f * 100}%`;
     };
-    set(barEl); if (full) { set(full); followText(); }
+    set(barEl); if (full) { set(full); followText(); followLyrics(); }
     if (pop) { set(pop); followPop(); }
     if (ctx.book) { const c = currentChapter(); if (c && c.i !== lastCh) { lastCh = c.i; bar(); session(); } }
   }
@@ -822,6 +851,7 @@ const AP = (() => {
     full.addEventListener('click', e => {
       const b = e.target.closest('[data-np]'); if (b) return onBarClick(e);
       const q = e.target.closest('[data-q]'); if (q) { load(+q.dataset.q); return; }
+      const mt = e.target.closest('[data-mtab]'); if (mt) { musicTab = mt.dataset.mtab; try { localStorage.setItem('st-np-tab', musicTab); } catch { /* ignore */ } userScrollT = 0; paintFull(); return; }
       const tb = e.target.closest('[data-tab]'); if (tb) { npTab = tb.dataset.tab; userScrollT = 0; paintFull(); return; }
       const tx2 = e.target.closest('[data-tx]'); if (tx2) { el.currentTime = +tx2.dataset.tx; userScrollT = 0; el.play(); return; }
       const c = e.target.closest('[data-ch]'); if (c) { const ch = chapterList()[+c.dataset.ch]; if (queue.length > 1) load(ch.i); else el.currentTime = ch.start; }
@@ -833,8 +863,10 @@ const AP = (() => {
   }
   function fullKeys(e) { if (e.key === 'Escape') { e.stopPropagation(); closeFull(); } else if (e.key === ' ' && e.target.tagName !== 'INPUT') { e.preventDefault(); el.paused ? el.play() : el.pause(); } }
   function closeFull() { if (!full) return; full.classList.add('out'); const f = full; full = null; removeEventListener('keydown', fullKeys, true); setTimeout(() => f.remove(), 300); }
+  const mtabs = () => `<div class="npf-tabs"><button data-mtab="next" class="${musicTab !== 'lyrics' ? 'on' : ''}">Up next</button><button data-mtab="lyrics" class="${musicTab === 'lyrics' ? 'on' : ''}">Lyrics</button></div>`;
   function paintFull() {
     if (!full) return;
+    if (!ctx.book) loadLyrics();
     const t = cur(); if (!t) return closeFull();
     const book = !!ctx.book, cover = book ? ctx.cover : t.cover;
     const chs = book ? chapterList() : null, cc = book ? currentChapter() : null;
@@ -843,7 +875,8 @@ const AP = (() => {
       ? tabs + `<div class="np-list np-read" id="npText">${(trSegs[t.path] || []).map((s, i) => `<p class="tx" data-tx="${s.s}" data-i="${i}">${esc(s.t)}</p>`).join('') || '<p class="hint">No text for this part yet.</p>'}</div>`
       : tabs + (book
       ? (chs?.length ? `<h3>${queue.length > 1 ? 'Parts' : 'Chapters'}</h3><div class="np-list">${chs.map(c => `<button class="np-li ${cc?.i === c.i ? 'on' : ''}" data-ch="${c.i}"><span class="num">${c.i + 1}</span><b>${esc(c.title)}</b><small class="num">${fmtTime(c.dur)}</small></button>`).join('')}</div>` : '')
-      : `<h3>Up next</h3><div class="np-list">${queue.slice(idx + 1, idx + 40).map((q, j) => `<button class="np-li" data-q="${idx + 1 + j}">${q.cover ? `<img src="${img(q.cover)}" alt="">` : '<span class="num">♪</span>'}<b>${esc(q.title)}<small>${esc(q.artist || '')}</small></b><small class="num">${fmtTime(q.duration)}</small></button>`).join('') || '<p class="hint">Nothing queued. It stops after this song.</p>'}</div>`);
+      : musicTab === 'lyrics' ? `${mtabs()}<div class="np-list np-read np-lyrics" id="npText">${lyricsHtml()}</div>`
+      : `${mtabs()}<div class="np-list">${queue.slice(idx + 1, idx + 40).map((q, j) => `<button class="np-li" data-q="${idx + 1 + j}">${q.cover ? `<img src="${img(q.cover)}" alt="">` : '<span class="num">♪</span>'}<b>${esc(q.title)}<small>${esc(q.artist || '')}</small></b><small class="num">${fmtTime(q.duration)}</small></button>`).join('') || '<p class="hint">Nothing queued. It stops after this song.</p>'}</div>`);
     full.innerHTML = `
       <div class="npf-bg">${cover ? `<img src="${img(cover)}" alt="">` : ''}</div>
       <button class="icon-btn npf-close" data-full-close aria-label="Close">${icon('down')}</button>
@@ -861,7 +894,7 @@ const AP = (() => {
         ${book ? `<div class="npf-extra"><button class="np-pill" data-np="speed">${fmtSpeed(ctx.speed)}</button><button class="np-pill ${sleepEnd || sleepChapter !== false ? 'on' : ''}" data-np="sleep">${icon('moon')}${sleepEnd ? `${Math.ceil((sleepEnd - Date.now()) / 60000)} min` : sleepChapter !== false ? 'End of chapter' : 'Sleep'}</button></div>` : ''}
       </div>
       <aside class="npf-side">${side}</aside>`;
-    lastTx = -1;
+    lastTx = -1; lastLy = -2;
     tick();
     full.querySelector('.np-li.on')?.scrollIntoView({ block: 'center' });
     const nt = full.querySelector('#npText');
