@@ -163,6 +163,72 @@ function rowHtml(title, inner, link) {
   </section>`;
 }
 
+/* ================= Franchises: films from the same series share one tile on Home ================= */
+function collectionGroups() {
+  const g = {};
+  for (const it of S.items) if (it.type === 'movie' && it.meta?.collectionId) (g[it.meta.collectionId] ||= []).push(it);
+  for (const k of Object.keys(g)) {
+    if (g[k].length < 2) { delete g[k]; continue; }
+    g[k].sort((a, b) => String(a.meta?.releaseDate || a.year).localeCompare(String(b.meta?.releaseDate || b.year)));
+  }
+  return g;
+}
+const collName = l => String(l[0]?.meta?.collection || l[0]?.meta?.title || 'Collection').replace(/\s+(Collection|Filmreihe|Saga)$/i, '');
+// the first film of a series stands for all of them; later films of the same series are left out
+function collapse(list, groups = collectionGroups()) {
+  const seen = new Set(), out = [];
+  for (const it of list) {
+    const cid = it.type === 'movie' && it.meta?.collectionId;
+    if (cid && groups[cid]) { if (seen.has(cid)) continue; seen.add(cid); out.push({ coll: cid, items: groups[cid] }); }
+    else out.push(it);
+  }
+  return out;
+}
+function collCardHtml(c, i = 0, land = false) {
+  const l = c.items, first = l[0], name = collName(l);
+  const years = [...new Set(l.map(x => x.meta?.year || x.year).filter(Boolean))];
+  const span = years.length ? (years.length > 1 ? `${Math.min(...years)}–${Math.max(...years)}` : years[0]) : '';
+  const watched = l.filter(watchedAll).length;
+  const art = land
+    ? (first.meta?.backdrop ? `<img src="${img(first.meta.backdrop)}" alt="" loading="lazy" decoding="async"><span class="land-title">${esc(name)}</span>` : posterInner(first))
+    : posterInner(first);
+  const layer = (x, k) => `<span class="coll-layer l${k}" aria-hidden="true">${!land && x.meta?.poster ? `<img src="${img(x.meta.poster)}" alt="" loading="lazy" decoding="async">` : ''}</span>`;
+  return `<button class="card coll-card ${land ? 'land' : ''}" data-coll="${esc(String(c.coll))}" style="--i:${i}" aria-label="${esc(name)}, ${l.length} films">
+    ${l[2] ? layer(l[2], 2) : ''}${layer(l[1], 1)}
+    <div class="poster">${art}
+      <span class="coll-count">${icon('grid')}${l.length} films</span>
+      ${watched ? `<span class="progress"><i style="transform:scaleX(${watched / l.length})"></i></span>` : ''}
+    </div>
+    <div class="cap"><b>${esc(name)}</b><small>${esc([`${l.length} films`, span].filter(Boolean).join(' · '))}</small></div>
+  </button>`;
+}
+const anyCard = (x, i, land) => x.coll ? collCardHtml(x, i, land) : cardHtml(x, i, land);
+
+function openCollection(cid) {
+  const l = collectionGroups()[cid]; if (!l) return;
+  const name = collName(l), nextUp = l.find(x => !watchedAll(x)) || l[0];
+  $('.coll-sheet')?.remove();
+  const bd = l.find(x => x.meta?.backdrop)?.meta.backdrop;
+  const el = html(`<div class="coll-sheet" role="dialog" aria-label="${esc(name)}">
+    <div class="coll-panel">
+      ${bd ? `<img class="coll-bg" src="${img(bd)}" alt="">` : ''}
+      <button class="icon-btn coll-x" data-cx aria-label="Close">${icon('x')}</button>
+      <div class="coll-head"><h2>${esc(name)}</h2><p>${l.length} films in your library · ${l.filter(watchedAll).length} watched</p>
+        <button class="btn primary" data-play="${esc(nextUp.id)}">${icon('play')}${l.some(watchedAll) && nextUp !== l[0] ? 'Watch next: ' + esc(nextUp.meta?.title || nextUp.title) : 'Start from the first film'}</button></div>
+      <div class="coll-grid">${l.map((it, i) => cardHtml(it, i)).join('')}</div>
+    </div></div>`);
+  document.body.append(el);
+  const close = () => { el.remove(); removeEventListener('keydown', esc_, true); };
+  function esc_(e) { if (e.key === 'Escape') { e.stopPropagation(); close(); } }
+  addEventListener('keydown', esc_, true);
+  el.addEventListener('click', e => {
+    if (e.target === el || e.target.closest('[data-cx]')) return close();
+    const card = e.target.closest('.card[data-id]'), pl = e.target.closest('[data-play]');
+    if (pl) { close(); return startPlay(pl.dataset.play, undefined, undefined, pl); }
+    if (card && !e.target.closest('[data-flag]')) { close(); openDetail(card.dataset.id); }
+  });
+}
+
 /* ================= Views ================= */
 function render(dir = 0) {
   const main = $('#main');
@@ -284,34 +350,32 @@ function homeHtml() {
   const shows = all.filter(i => i.type === 'tv');
   const recent = artFirst([...all].sort((a, b) => addedAt(b) - addedAt(a)).slice(0, 20));
   const fresh = all.filter(isNew).sort((a, b) => addedAt(b) - addedAt(a));
-  const rated = all.filter(i => i.meta?.poster && ratingValue(i)).sort((a, b) => ratingValue(b) - ratingValue(a)).slice(0, 14);
+  const rSeen = new Set();
+  const rated = all.filter(i => i.meta?.poster && ratingValue(i)).sort((a, b) => ratingValue(b) - ratingValue(a))
+    .filter(i => !i.meta?.collectionId || !rSeen.has(i.meta.collectionId) && rSeen.add(i.meta.collectionId)).slice(0, 14);
   const cont = continueList();
   let out = heroHtml();
 
   if (!hasKey('tmdbKey')) {
     out += `<div class="banner reveal in"><p><b>Posters and details are off.</b> Add a free TMDB key and Showtrove fills in posters, cast and ratings for all ${all.length} titles.</p><button class="btn primary sm" data-act="settings">Add TMDB key</button></div>`;
   }
-  const L = (it, i) => cardHtml(it, i, true);
+  const G = collectionGroups();
+  const L = (x, i) => anyCard(x, i, true), P = (x, i) => anyCard(x, i);
   if (cont.length) out += rowHtml('Continue watching', cont.map(wideCardHtml).join(''));
   const flags = flagged(all);
   if (flags.length) out += rowHtml(`Flagged · ${flags.length}`, flags.slice(0, 30).map((it, i) => cardHtml(it, i)).join(''), 'flagged');
-  if (fresh.length) out += rowHtml(`Newly added · ${fresh.length}`, fresh.slice(0, 30).map(L).join(''), 'new');
+  if (fresh.length) out += rowHtml(`Newly added · ${fresh.length}`, collapse(fresh, G).slice(0, 30).map(L).join(''), 'new');
   if (rated.length >= 4) out += spotlightHtml(rated);
-  if (!fresh.length) out += rowHtml('Recently added', recent.map(L).join(''));
-  if (movies.length) out += rowHtml('Movies', artFirst(movies.sort((a, b) => addedAt(b) - addedAt(a))).slice(0, 24).map((it, i) => cardHtml(it, i)).join(''), 'movies');
+  if (!fresh.length) out += rowHtml('Recently added', collapse(recent, G).map(L).join(''));
+  if (movies.length) out += rowHtml('Movies', collapse(artFirst(movies.sort((a, b) => addedAt(b) - addedAt(a))), G).slice(0, 24).map(P).join(''), 'movies');
   if (shows.length) out += rowHtml('TV shows', artFirst(shows.sort((a, b) => addedAt(b) - addedAt(a))).slice(0, 24).map((it, i) => cardHtml(it, i)).join(''), 'tv');
-
-  const cols = {};
-  for (const it of movies) if (it.meta?.collectionId) (cols[it.meta.collectionId] ||= []).push(it);
-  Object.values(cols).filter(l => l.length >= 2).sort((a, b) => b.length - a.length).slice(0, 4).forEach(l => {
-    l.sort((a, b) => String(a.meta?.releaseDate || a.year).localeCompare(String(b.meta?.releaseDate || b.year)));
-    out += rowHtml(l[0].meta.collection || 'Collection', l.map((it, i) => cardHtml(it, i)).join(''));
-  });
+  const series = Object.keys(G).map(k => ({ coll: k, items: G[k] })).sort((a, b) => b.items.length - a.items.length);
+  if (series.length) out += rowHtml('Collections', series.map(P).join(''));
 
   const genres = {};
   for (const it of all) for (const g of it.meta?.genres || []) (genres[g] ||= []).push(it);
   Object.entries(genres).filter(([, l]) => l.length >= 4).sort((a, b) => b[1].length - a[1].length).slice(0, 6)
-    .forEach(([g, l]) => { out += rowHtml(g, l.slice(0, 24).map(L).join('')); });
+    .forEach(([g, l]) => { out += rowHtml(g, collapse(l, G).slice(0, 24).map(L).join('')); });
   return out + '<div style="height:60px"></div>';
 }
 
@@ -324,7 +388,9 @@ function heroHtml() {
   const rated = [...pool].sort((a, b) => (ratingValue(b) || 0) - (ratingValue(a) || 0));
   const newest = [...pool].sort((a, b) => addedAt(b) - addedAt(a));
   const seen = new Set();
-  heroList = [...newest.slice(0, 3), ...rated, ...newest].filter(i => !seen.has(i.id) && seen.add(i.id)).slice(0, 14);
+  const cSeen = new Set();
+  heroList = [...newest.slice(0, 3), ...rated, ...newest].filter(i => !seen.has(i.id) && seen.add(i.id))
+    .filter(i => !i.meta?.collectionId || !cSeen.has(i.meta.collectionId) && cSeen.add(i.meta.collectionId)).slice(0, 14);
   if (!heroList.length) return '';
   heroIdx = 0; heroManual = false;
   return `<section class="hero tv ${S.firstPaint ? 'intro' : ''}" id="hero">
@@ -571,6 +637,7 @@ document.addEventListener('click', e => {
   if (t.dataset.act === 'tidy') { e.preventDefault(); return openTidy(); }
   if (t.dataset.act === 'hidden') { e.preventDefault(); return toggleHiddenTab(); }
   if (t.dataset.act === 'lock') { S.hiddenUnlocked = false; S.lib.movies.hidden = false; render(); return toast('Hidden titles locked'); }
+  if (t.dataset.coll) return openCollection(t.dataset.coll);
   if (t.classList.contains('card')) return openDetail(t.dataset.id);
   const act = t.dataset.act;
   if (act === 'add-folder') addFolder();

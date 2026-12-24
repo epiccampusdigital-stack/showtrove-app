@@ -1789,3 +1789,26 @@ body.compact #playerLayer.mini .pl-cues span { font-size: clamp(12px, 4.2vw, 22p
 .dd-card .stepper { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .dd-card .stepper button { height: 40px; padding: 0 8px; border-radius: 10px; background: oklch(1 0 0 / .08); color: inherit; font-weight: 600; border: 0; }
 .dd-card .stepper button:hover { background: oklch(1 0 0 / .16); }
+
+/* Franchise tile: the first film's poster with the next ones peeking out behind it */
+
+.coll-card .coll-layer { position: absolute; top: -6px; left: 8px; right: 8px; aspect-ratio: 2/3; border-radius: var(--r-md); overflow: hidden; background: var(--surface-3, #222); box-shadow: 0 4px 16px oklch(0 0 0 / .4), inset 0 0 0 1px oklch(1 0 0 / .08); z-index: -1; transition: transform 350ms var(--ease-out); }
+.coll-card .coll-layer.l2 { top: -11px; left: 16px; right: 16px; filter: brightness(.45); }
+.coll-card .coll-layer.l1 { filter: brightness(.65); }
+.coll-card .coll-layer img { width: 100%; height: 100%; object-fit: cover; }
+.coll-card.land .coll-layer { aspect-ratio: 16/9; }
+.coll-card:hover .coll-layer.l1 { transform: translateY(-6px); }
+.coll-card:hover .coll-layer.l2 { transform: translateY(-6px); }
+.coll-count { position: absolute; left: 8px; top: 8px; z-index: 3; display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 99px; background: oklch(0 0 0 / .72); backdrop-filter: blur(8px); color: #fff; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.coll-count .ic { width: 12px; height: 12px; }
+.coll-card.land .coll-count { left: auto; right: 8px; top: 8px; bottom: auto; }
+.coll-sheet { position: fixed; inset: 0; z-index: 140; display: grid; place-items: center; padding: 48px; background: oklch(0 0 0 / .6); backdrop-filter: blur(16px); animation: fadein 200ms ease; }
+.coll-panel { position: relative; width: min(1100px, 100%); max-height: calc(100vh - 96px); overflow: auto; border-radius: 24px; background: oklch(0.15 0.01 60); box-shadow: 0 32px 80px oklch(0 0 0 / .6), inset 0 0 0 1px oklch(1 0 0 / .08); isolation: isolate; }
+.coll-bg { position: absolute; inset: 0 0 auto 0; width: 100%; height: 320px; object-fit: cover; z-index: -1; -webkit-mask-image: linear-gradient(#000 20%, transparent); mask-image: linear-gradient(#000 20%, transparent); opacity: .55; }
+.coll-x { position: absolute; top: 16px; right: 16px; background: oklch(0 0 0 / .5); }
+.coll-head { padding: 96px 48px 24px; display: grid; gap: 8px; justify-items: start; }
+.coll-head h2 { margin: 0; font: 700 clamp(28px, 4vw, 44px)/1.1 var(--font-display); letter-spacing: -0.02em; }
+.coll-head p { margin: 0 0 8px; color: var(--text-2); }
+.coll-grid { display: flex; flex-wrap: wrap; gap: 24px; padding: 8px 48px 48px; }
+@keyframes fadein { from { opacity: 0; } }
+@media (max-width: 720px) { .coll-sheet { padding: 16px; } .coll-head { padding: 72px 24px 16px; } .coll-grid { padding: 8px 24px 24px; gap: 16px; } }
