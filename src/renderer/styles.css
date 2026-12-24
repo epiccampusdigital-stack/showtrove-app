@@ -1812,3 +1812,14 @@ body.compact #playerLayer.mini .pl-cues span { font-size: clamp(12px, 4.2vw, 22p
 .coll-grid { display: flex; flex-wrap: wrap; gap: 24px; padding: 8px 48px 48px; }
 @keyframes fadein { from { opacity: 0; } }
 @media (max-width: 720px) { .coll-sheet { padding: 16px; } .coll-head { padding: 72px 24px 16px; } .coll-grid { padding: 8px 24px 24px; gap: 16px; } }
+
+/* Seek-bar preview picture and chapter marks */
+.seek .chaps { position: absolute; inset: 0; pointer-events: none; }
+.seek .chaps i { position: absolute; top: -1px; bottom: -1px; width: 3px; margin-left: -1px; background: oklch(0 0 0 / .85); }
+.pl-thumb { position: absolute; bottom: 58px; translate: -50% 0; display: grid; justify-items: center; gap: 4px; pointer-events: none; opacity: 0; transition: opacity 120ms; z-index: 5; }
+.seek:hover .pl-thumb:not([hidden]) { opacity: 1; }
+.pl-thumb img { display: none; width: 224px; aspect-ratio: 16/9; object-fit: cover; border-radius: 10px; background: #000; box-shadow: 0 8px 28px oklch(0 0 0 / .6), 0 0 0 2px oklch(1 0 0 / .85); }
+.pl-thumb.has img { display: block; }
+.pl-thumb b { max-width: 240px; padding: 2px 8px; border-radius: 6px; background: oklch(0 0 0 / .75); font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-thumb b:empty { display: none; }
+#playerLayer.mini .pl-thumb { display: none; }

@@ -44,6 +44,12 @@ function registerProtocol() {
         const file = path.join(store.imagesDir, path.basename(arg));
         return new Response(fs.createReadStream(file), { headers: { 'Content-Type': MIME[path.extname(file)] || 'image/jpeg', 'Cache-Control': 'max-age=31536000', 'Access-Control-Allow-Origin': '*' } });
       }
+      if (kind === 'thumb') {
+        try {
+          const buf = await tx.thumb(dec(arg), +u.searchParams.get('t') || 0, path.join(app.getPath('userData'), 'thumbcache'));
+          return new Response(buf, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=86400' } });
+        } catch { return new Response('', { status: 404 }); }
+      }
       if (kind === 'rcover') {
         const file = path.join(app.getPath('userData'), 'readcovers', path.basename(arg));
         return new Response(fs.createReadStream(file), { headers: { 'Content-Type': MIME[path.extname(file)] || 'image/jpeg', 'Cache-Control': 'max-age=31536000' } });

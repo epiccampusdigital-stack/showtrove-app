@@ -62,7 +62,7 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
       <button class="pl-skip" id="plSkip" hidden>${icon('skip')}<span>Skip intro</span></button>
       <div class="pl-top"><button class="icon-btn" id="plBack" aria-label="Close player">${icon('left', 'lg')}</button><h2>${esc(d.title)}</h2></div>
       <div class="pl-bottom">
-        <div class="seek" id="plSeek"><div class="rail"><div class="buf" id="plBuf"></div><div class="done" id="plDone"></div></div><div class="knob" id="plKnob"></div><div class="tip" id="plTip">0:00</div></div>
+        <div class="seek" id="plSeek"><div class="rail"><div class="buf" id="plBuf"></div><div class="done" id="plDone"></div><div class="chaps" id="plChaps"></div></div><div class="knob" id="plKnob"></div><div class="pl-thumb" id="plThumb" hidden><img alt=""><b></b></div><div class="tip" id="plTip">0:00</div></div>
         <div class="pl-controls">
           <button class="icon-btn" id="plPlay" aria-label="Play or pause (Space)">${icon('pause')}</button>
           <button class="icon-btn" id="plB10" aria-label="Back 10 seconds (Left)">${icon('back10')}</button>
@@ -92,7 +92,7 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
     // Look inside the file: formats Chromium can't play get converted right away (no silent first seconds)
     api.audioExternals(d.file).then(x => { extAudio = x || []; }).catch(() => {});
     api.probe(d.file).then(async p => {
-      info = p;
+      info = p; setTimeout(paintChapters, 300);
       if (!p?.canConvert || txs || !isOpen()) return;
       // Remembered choice for this movie or show, else your preferred language
       const saved = loadAud();
@@ -111,6 +111,7 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
       else if (!p.audioOk) { osd(`Converting ${p.audio[0]?.codec?.toUpperCase() || ''} sound…`, 2500); startTx('audio', resumed ? T() : d.start || 0); }
     }).catch(() => {});
     v.addEventListener('loadedmetadata', () => {
+      paintChapters();
       if (d.start && !resumed && !txs) { v.currentTime = d.start; osd(`Resumed from ${fmtTime(d.start)}`); }
       resumed = true;
       v.play().catch(() => {});
@@ -524,10 +525,38 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
     api.saveProgress({ file: data.file, ...p });
     window.dispatchEvent(new CustomEvent('cv-progress', { detail: { file: data.file, p } }));
   }
+  const chapterAt = t => (info?.chapters || []).find(c => t >= c.start && t < c.end) || null;
+  function paintChapters() {
+    const box = $('#plChaps'), d = D(); if (!box || !d) return;
+    box.innerHTML = (info?.chapters || []).filter(c => c.start > 1 && c.start < d - 1).map(c => `<i style="left:${c.start / d * 100}%"></i>`).join('');
+  }
+  function jumpChapter(dir) {
+    const ch = info?.chapters || []; if (ch.length < 2) return osd('No chapters in this video', 1500);
+    const t = T(), i = ch.findIndex(c => t >= c.start && t < c.end);
+    const to = dir > 0 ? ch[i + 1] : (t - (ch[i]?.start || 0) > 3 ? ch[i] : ch[i - 1]);
+    if (!to) return;
+    seekTo(to.start); osd(to.title && !/^chapter\s*\d+$/i.test(to.title) ? to.title : `Chapter ${ch.indexOf(to) + 1} of ${ch.length}`, 1800);
+  }
   function bindSeek() {
     const el = $('#plSeek'), tip = $('#plTip');
     const at = x => { const r = el.getBoundingClientRect(); return Math.max(0, Math.min(1, (x - r.left) / r.width)); };
-    el.addEventListener('mousemove', e => { const f = at(e.clientX); tip.textContent = fmtTime(f * D()); tip.style.left = f * 100 + '%'; });
+    // Hover: a picture from that moment (keyframes, made on the fly and kept) and the chapter name
+    const th = $('#plThumb'), thImg = $('img', th), thName = $('b', th);
+    let thT = -1, thTimer = 0;
+    const thumbBase = data.src.startsWith('cv://media/') ? data.src.replace('cv://media/', 'cv://thumb/') : null;
+    thImg.onload = () => th.classList.add('has');
+    thImg.onerror = () => th.classList.remove('has');
+    el.addEventListener('mousemove', e => {
+      const f = at(e.clientX), t = f * D();
+      tip.textContent = fmtTime(t); tip.style.left = f * 100 + '%';
+      const ch = chapterAt(t);
+      thName.textContent = ch?.title && !/^chapter\s*\d+$/i.test(ch.title) ? ch.title : '';
+      if (!thumbBase || !info?.video) { th.hidden = !thName.textContent; th.style.left = f * 100 + '%'; return; }
+      th.hidden = false; th.style.left = f * 100 + '%';
+      const step = D() > 1800 ? 10 : 5, b = Math.round(t / step) * step;
+      if (b !== thT) { thT = b; clearTimeout(thTimer); thTimer = setTimeout(() => { thImg.src = `${thumbBase}?t=${b}`; }, 60); }
+    });
+    el.addEventListener('mouseleave', () => { th.hidden = true; });
     el.addEventListener('pointerdown', e => {
       el.setPointerCapture(e.pointerId); el.classList.add('drag');
       // Converted files restart the converter on seek, so only jump when the drag ends
@@ -555,6 +584,7 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
       a: cycleAudio, '<': () => shiftAudio(-0.05), '>': () => shiftAudio(0.05),
       s: () => { const n = curSub + 1 >= subs.length ? -1 : curSub + 1; selectSub(n); osd(n < 0 ? 'Subtitles off' : subs[n].label); },
       ',': () => shiftSubs(-0.1), '.': () => shiftSubs(0.1),
+      pageup: () => jumpChapter(-1), pagedown: () => jumpChapter(1),
       '[': () => { v.playbackRate = Math.max(0.25, +(v.playbackRate - 0.1).toFixed(2)); osd(`Speed ${v.playbackRate}×`); },
       ']': () => { v.playbackRate = Math.min(3, +(v.playbackRate + 0.1).toFixed(2)); osd(`Speed ${v.playbackRate}×`); },
       backspace: () => { v.playbackRate = 1; osd('Speed normal'); },

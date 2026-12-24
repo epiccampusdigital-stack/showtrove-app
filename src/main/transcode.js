@@ -191,4 +191,33 @@ function stopAll() { if (current) { try { current.kill('SIGKILL'); } catch { /* 
 
 function stopSlot(slot) { if (slots[slot]) { try { slots[slot].kill('SIGKILL'); } catch { /* gone */ } delete slots[slot]; } }
 
-module.exports = { available, probe, analyzeStart, stream, findExternalAudio, AUDIO_EXT, stopAll, stopSlot, extractSub, langName, get ffmpegPath() { return ffmpegPath; } };
+/* Seek-bar preview: one small picture from the keyframe nearest a time, kept on disk. One at a time, newest first. */
+const thumbQ = [];
+let thumbBusy = false;
+function thumb(file, t, cacheDir) {
+  const crypto = require('crypto'), fsx = require('fs'), px = require('path');
+  let st = { size: 0, mtimeMs: 0 }; try { st = fsx.statSync(file); } catch { /* gone */ }
+  const dir = px.join(cacheDir, crypto.createHash('sha1').update(`${file}|${st.size}|${st.mtimeMs}`).digest('hex').slice(0, 20));
+  const out = px.join(dir, `${Math.round(t)}.jpg`);
+  if (fsx.existsSync(out)) return fsx.promises.readFile(out);
+  return new Promise((resolve, reject) => {
+    thumbQ.unshift({ file, t, out, dir, resolve, reject });
+    while (thumbQ.length > 4) thumbQ.pop().reject(new Error('skipped'));
+    pump();
+  });
+  function pump() {
+    if (thumbBusy || !thumbQ.length) return;
+    thumbBusy = true;
+    const j = thumbQ.shift();
+    const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-skip_frame', 'nokey', '-ss', String(Math.max(0, j.t)), '-i', j.file,
+      '-map', '0:v:0', '-frames:v', '1', '-vf', 'scale=256:-2', '-q:v', '6', '-f', 'image2', '-c:v', 'mjpeg', 'pipe:1'];
+    execFile(ffmpegPath, args, { encoding: 'buffer', maxBuffer: 4 << 20, timeout: 15000, windowsHide: true }, (err, buf) => {
+      thumbBusy = false;
+      if (err || !buf?.length) j.reject(err || new Error('no picture'));
+      else { j.resolve(buf); fsx.promises.mkdir(j.dir, { recursive: true }).then(() => fsx.promises.writeFile(j.out, buf)).catch(() => {}); }
+      pump();
+    });
+  }
+}
+
+module.exports = { thumb, available, probe, analyzeStart, stream, findExternalAudio, AUDIO_EXT, stopAll, stopSlot, extractSub, langName, get ffmpegPath() { return ffmpegPath; } };
