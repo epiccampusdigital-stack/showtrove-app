@@ -231,6 +231,7 @@ function openCollection(cid) {
 
 /* ================= Views ================= */
 function render(dir = 0) {
+  document.body.classList.toggle('calm', !!S.settings?.calmMotion);
   const main = $('#main');
   document.body.classList.toggle('solid-top', S.view !== 'home');
   stopHero();
@@ -362,6 +363,8 @@ function homeHtml() {
   const G = collectionGroups();
   const L = (x, i) => anyCard(x, i, true), P = (x, i) => anyCard(x, i);
   if (cont.length) out += rowHtml('Continue watching', cont.map(wideCardHtml).join(''));
+  out += comingUpHtml();
+  out += moodHtml();
   const flags = flagged(all);
   if (flags.length) out += rowHtml(`Flagged · ${flags.length}`, flags.slice(0, 30).map((it, i) => cardHtml(it, i)).join(''), 'flagged');
   if (fresh.length) out += rowHtml(`Newly added · ${fresh.length}`, collapse(fresh, G).slice(0, 30).map(L).join(''), 'new');
@@ -378,6 +381,104 @@ function homeHtml() {
     .forEach(([g, l]) => { out += rowHtml(g, collapse(l, G).slice(0, 24).map(L).join('')); });
   return out + '<div style="height:60px"></div>';
 }
+
+/* ---------- Coming up: a countdown timeline of your shows' next episodes and new films in cinemas ---------- */
+function comingUpHtml() {
+  if (!S.discover && hasKey('tmdbKey')) setTimeout(() => loadDiscover().then(() => { if (S.view === 'home' && S.discover && !$('#comingUp')) rerender(); }), 1500);
+  const daysTo = d => Math.round((new Date(d + 'T00:00:00') - new Date(today() + 'T00:00:00')) / 864e5);
+  const list = [];
+  for (const it of S.items) {
+    const n = it.type === 'tv' && it.meta?.nextEp; if (!n?.airDate) continue;
+    const d = daysTo(n.airDate); if (d < 0 || d > 90) continue;
+    list.push({ d, date: n.airDate, attr: `data-id="${esc(it.id)}"`, kind: 'ep', title: it.meta?.title || it.title, sub: `S${n.season} E${n.episode}${n.name ? ' · ' + n.name : ''}`, art: it.meta?.backdrop || it.meta?.poster });
+  }
+  for (const x of (S.discover?.upcoming || []).slice(0, 14)) {
+    if (!x.date) continue; const d = daysTo(x.date); if (d < 0 || d > 90) continue;
+    list.push({ d, date: x.date, attr: `data-disc="${x.kind}:${x.tmdbId}"`, kind: 'film', title: x.title, sub: 'In cinemas', art: x.backdrop || x.poster });
+  }
+  if (!list.length) return '';
+  list.sort((a, b) => a.d - b.d);
+  const when = d => d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : d < 14 ? `In ${d} days` : d < 60 ? `In ${Math.round(d / 7)} weeks` : `In ${Math.round(d / 30)} months`;
+  const mon = ds => new Date(ds + 'T00:00:00').toLocaleDateString(undefined, { month: 'short' });
+  return `<section class="section coming reveal" id="comingUp">
+    <div class="section-head"><h2>Coming up</h2><span class="sec-sub">Your shows and new films, next 3 months</span></div>
+    <div class="row-wrap"><button class="row-arrow l" aria-label="Scroll left" disabled><span>${icon('left')}</span></button>
+      <div class="row cu-track"><span class="cu-now" aria-hidden="true">Now</span>${list.slice(0, 20).map((x, i) => `
+        <button class="cu-item cu-${x.kind}" ${x.attr} style="--i:${i}" aria-label="${esc(x.title)}, ${esc(x.sub)}, ${when(x.d)}">
+          <span class="cu-date"><b class="num">${+x.date.slice(8, 10)}</b><small>${esc(mon(x.date))}</small></span>
+          <span class="cu-dot" aria-hidden="true"></span>
+          <span class="cu-card">${x.art ? `<img src="${img(x.art)}" alt="" loading="lazy" decoding="async">` : ''}
+            <span class="cu-when">${when(x.d)}</span>
+            <span class="cu-txt"><b>${esc(x.title)}</b><small>${esc(x.sub)}</small></span>
+            <span class="cu-kind">${x.kind === 'ep' ? 'New episode' : 'Cinema'}</span></span>
+        </button>`).join('')}</div>
+      <button class="row-arrow r" aria-label="Scroll right"><span>${icon('right')}</span></button></div></section>`;
+}
+
+/* ---------- Moods: one tap turns the library into a shortlist ---------- */
+const HOME_MOODS = [
+  { k: 'laugh', label: 'Make me laugh', g: ['Comedy', 'Animation', 'Family'] },
+  { k: 'edge', label: 'Edge of my seat', g: ['Thriller', 'Action', 'Crime', 'Action & Adventure'] },
+  { k: 'mind', label: 'Bend my mind', g: ['Science Fiction', 'Mystery', 'Sci-Fi & Fantasy'] },
+  { k: 'feel', label: 'Something to feel', g: ['Drama', 'Romance'] },
+  { k: 'dark', label: 'Lights off', g: ['Horror'] },
+  { k: 'far', label: 'Take me far away', g: ['Fantasy', 'Adventure', 'History', 'War', 'Western'] },
+  { k: 'real', label: 'True stories', g: ['Documentary'] },
+  { k: 'short', label: 'Under 100 minutes', test: it => it.type === 'movie' && (it.meta?.runtime || 999) <= 100 },
+];
+let moodSel = null;
+function moodList(m) {
+  const pool = S.items.filter(it => m.test ? m.test(it) : (it.meta?.genres || []).some(g => m.g.includes(g)));
+  // unwatched first, best rated first, a little shuffle so it isn't the same every time
+  return pool.map(it => ({ it, w: (watchedAll(it) ? 0 : 10) + (ratingValue(it) || 5) + Math.random() * 2 })).sort((a, b) => b.w - a.w).map(x => x.it);
+}
+function moodHtml() {
+  const ms = HOME_MOODS.filter(m => moodList(m).length >= 3);
+  if (ms.length < 3) return '';
+  const cur = ms.find(m => m.k === moodSel);
+  const list = cur ? moodList(cur).slice(0, 24) : [];
+  return `<section class="section moods reveal in" id="moods">
+    <div class="section-head"><h2>What are you in the mood for?</h2><button class="link" data-act="wall">${icon('grid')}Poster wall</button></div>
+    <div class="mood-chips" role="group" aria-label="Moods">${ms.map(m => `<button class="mood-chip ${m.k === moodSel ? 'on' : ''}" data-mood="${m.k}" aria-pressed="${m.k === moodSel}">${esc(m.label)}</button>`).join('')}</div>
+    ${cur ? `<div class="row-wrap"><button class="row-arrow l" aria-label="Scroll left" disabled><span>${icon('left')}</span></button><div class="row">${list.map((it, i) => cardHtml(it, i)).join('')}</div><button class="row-arrow r" aria-label="Scroll right"><span>${icon('right')}</span></button></div>` : ''}
+  </section>`;
+}
+
+/* ---------- Poster wall: the whole library drifting by in columns; hover to stop, click to open ---------- */
+function openWall() {
+  const pool = S.items.filter(it => it.meta?.poster);
+  if (pool.length < 6) return toast('The poster wall needs posters: add a TMDB key or wait for details to load');
+  const sh = [...pool].sort(() => Math.random() - 0.5);
+  const cols = Math.max(4, Math.min(9, Math.round(innerWidth / 220)));
+  const el = html(`<div class="wall" role="dialog" aria-label="Poster wall"><div class="wall-cols" style="--cols:${cols}">${Array.from({ length: cols }, (_, c) => {
+    const mine = sh.filter((_, i) => i % cols === c); while (mine.length < 6) mine.push(...mine.slice(0, 6 - mine.length || 1));
+    const cards = mine.map(it => `<button class="wall-card" data-wid="${esc(it.id)}" title="${esc(it.meta?.title || it.title)}"><img src="${img(it.meta.poster)}" alt="${esc(it.meta?.title || it.title)}" loading="lazy" decoding="async"></button>`).join('');
+    return `<div class="wall-col ${c % 2 ? 'up' : 'down'}" style="--dur:${60 + (c * 37) % 50}s"><div class="wall-run">${cards}${cards}</div></div>`;
+  }).join('')}</div>
+    <div class="wall-bar"><b>${pool.length} titles</b><span>Hover to stop · click to open · Esc to close</span><button class="btn quiet sm" data-wx>${icon('x')}Close</button></div></div>`);
+  document.body.append(el);
+  const close = () => { el.remove(); removeEventListener('keydown', k, true); };
+  function k(e) { if (e.key === 'Escape') { e.stopPropagation(); close(); } }
+  addEventListener('keydown', k, true);
+  el.addEventListener('click', e => {
+    if (e.target.closest('[data-wx]')) return close();
+    const c = e.target.closest('[data-wid]'); if (c) { close(); openDetail(c.dataset.wid); }
+  });
+}
+
+/* ---------- Posters lean toward the pointer, with a soft glare ---------- */
+(() => {
+  let cur = null;
+  addEventListener('pointermove', e => {
+    if (document.body.classList.contains('calm')) return;
+    const p = e.target.closest?.('.card:not(.land) .poster, .cu-card');
+    if (cur && cur !== p) { cur.style.removeProperty('--rx'); cur.style.removeProperty('--ry'); cur.classList.remove('tilt'); }
+    cur = p; if (!p) return;
+    const r = p.getBoundingClientRect(), x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5;
+    p.classList.add('tilt'); p.style.setProperty('--rx', (-y * 10).toFixed(2) + 'deg'); p.style.setProperty('--ry', (x * 12).toFixed(2) + 'deg');
+    p.style.setProperty('--gx', ((x + 0.5) * 100).toFixed(1) + '%'); p.style.setProperty('--gy', ((y + 0.5) * 100).toFixed(1) + '%');
+  }, { passive: true });
+})();
 
 /* ---------- Hero: full-screen artwork, shelf of titles along the bottom (Apple TV / PS5) ---------- */
 let heroList = [], heroIdx = 0, heroTimer = 0, heroManual = false, hoverT = 0;
@@ -612,6 +713,9 @@ function bindCommon(root) {
 
 // One delegated click handler for the whole app
 document.addEventListener('click', e => {
+  const md = e.target.closest('[data-mood]');
+  if (md) { e.preventDefault(); moodSel = moodSel === md.dataset.mood ? null : md.dataset.mood; const y = scrollY; const sec = $('#moods'); if (sec) { sec.outerHTML = moodHtml(); bindCommon($('#main')); } scrollTo(0, y); return; }
+  const cu = e.target.closest('.cu-item[data-id]'); if (cu) { e.preventDefault(); return openDetail(cu.dataset.id); }
   const dc = e.target.closest('[data-disc]');
   if (dc) { e.preventDefault(); return openDiscoverItem(dc.dataset.disc); }
   if (e.target.closest('[data-act="disc-refresh"]')) { S.discover = null; render(); return loadDiscover(true); }
@@ -632,6 +736,7 @@ document.addEventListener('click', e => {
   if (t.dataset.goto) return go(t.dataset.goto);
   if (t.dataset.genre) { S.lib[S.view].genre = t.dataset.genre; return render(); }
   if (t.dataset.act === 'pick') { e.preventDefault(); return openPicker(); }
+  if (t.dataset.act === 'wall') { e.preventDefault(); return openWall(); }
   if (t.dataset.act === 'profiles') { e.preventDefault(); return openProfileMenu(t); }
   if (t.dataset.act === 'storage') { e.preventDefault(); return openStorage(); }
   if (t.dataset.act === 'tidy') { e.preventDefault(); return openTidy(); }
@@ -1054,6 +1159,7 @@ function openSettings(tab = 'general') {
           <label class="field"><span>Open Showtrove on</span><select class="input" id="sStart">
             <option value="home" ${sel('home', s.startView)}>Home</option><option value="movies" ${sel('movies', s.startView)}>Movies</option><option value="tv" ${sel('tv', s.startView)}>TV shows</option><option value="music" ${sel('music', s.startView)}>Music</option><option value="books" ${sel('books', s.startView)}>Audiobooks</option></select></label>
           ${tog('sHeroAuto', s.heroAutoplay, 'Slideshow on the big banner', 'Moves to the next featured title on its own')}
+          ${tog('sMotion', !s.calmMotion, 'Motion effects', 'Rows rise in as you scroll, posters curve at the edges and lean toward the pointer. Off for a calmer screen')}
           <label class="field"><span>Slideshow speed</span><select class="input" id="sHeroSpeed">
             <option value="6" ${sel(6, +s.heroSpeed)}>Fast (6 seconds)</option><option value="9" ${sel(9, +s.heroSpeed)}>Normal (9 seconds)</option><option value="14" ${sel(14, +s.heroSpeed)}>Slow (14 seconds)</option></select></label>
         </section>
@@ -1251,7 +1357,7 @@ function openSettings(tab = 'general') {
     if (tm && !/^[A-Za-z0-9._-]{20,}$/.test(tm)) { showTab('advanced'); const f = $('#sTmdb'); f.classList.remove('shake'); void f.offsetWidth; f.classList.add('shake'); toast('That TMDB key looks incomplete. Paste the whole key.'); return; }
     try { localStorage.setItem('cv-subsize', $('#sSubSize').value); } catch { /* ignore */ }
     const st = await api.saveSettings({
-      autoHideAdult: $('#sAutoHide').checked, startView: $('#sStart').value, screensaverMinutes: +$('#sSaver').value, heroAutoplay: $('#sHeroAuto').checked, heroSpeed: +$('#sHeroSpeed').value,
+      autoHideAdult: $('#sAutoHide').checked, startView: $('#sStart').value, screensaverMinutes: +$('#sSaver').value, heroAutoplay: $('#sHeroAuto').checked, calmMotion: !$('#sMotion').checked, heroSpeed: +$('#sHeroSpeed').value,
       reduceMotion: $('#sReduce').checked, spoilerShield: $('#sSpoil').checked, aiAutoSubs: $('#sAiAuto').checked, aiQuality: $('#sAiQ').value, metadataLanguage: $('#sMetaLang').value, autoNext: $('#sAutoNext').checked, popOutOnMinimize: $('#sPopMin').checked,
       tmdbKey: tm, omdbKey: $('#sOmdb').value.trim(), fanartKey: $('#sFanart').value.trim(), subdlKey: $('#sSubdl').value.trim(),
       opensubtitlesKey: $('#sOsKey').value.trim(), opensubtitlesUser: $('#sOsUser').value.trim(), opensubtitlesPass: $('#sOsPass').value,

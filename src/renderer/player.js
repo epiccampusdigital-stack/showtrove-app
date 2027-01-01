@@ -15,6 +15,16 @@ const Player = (() => {
 const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()) || 'null'); if (a && a.v !== 2) { a.delay = 0; } if (a) delete a.v; return a; } catch { return null; } };
   const audLabel = () => aud.ext ? (extAudio.find(x => x.enc === aud.ext)?.label || aud.extLabel || 'Extra audio') : (info?.audio?.[aud.track]?.label || `Track ${aud.track + 1}`);
   const T = () => (txs ? txs.offset : 0) + (v?.currentTime || 0);
+  // Volume 0–250 %: up to 100 % is the player's own volume; above that the sound engine amplifies (its limiter stops clipping)
+  let volX = 1;
+  function setVol(x, quiet) {
+    const max = window.SoundFX?.active ? 2.5 : 1;
+    volX = Math.round(Math.max(0, Math.min(max, x)) * 100) / 100;
+    if (!quiet) v.muted = false;
+    v.volume = Math.min(1, volX); window.SoundFX?.setBoost(Math.max(1, volX));
+    const sl = $('#plVol'); if (sl) { sl.max = String(max); sl.value = v.muted ? 0 : volX; sl.classList.toggle('boosted', volX > 1); }
+    try { localStorage.setItem('cv-vol', volX); } catch { /* ignore */ }
+  }
   // this video's own sync setting plus the delay saved for the speakers or headphones in use
   const AD = () => Math.round((aud.delay + (window.DevDelay ? DevDelay.get() : 0)) * 1000) / 1000;
   const D = () => txs ? (info?.duration || 0) : ((isFinite(v?.duration) && v.duration) || info?.duration || 0);
@@ -37,7 +47,7 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
       if (token !== txToken) return;               // a newer seek replaced this one
       txs.offset = start;
       v.addEventListener('loadedmetadata', () => { v.playbackRate = rate; }, { once: true });
-      v.src = `${info.txBase}?m=${mode}&ss=${at.toFixed(2)}&a=${audio}${aud.ext ? `&ext=${aud.ext}` : ''}${AD() ? `&d=${AD()}` : ''}${aud.boost ? '&dlg=1' : ''}`;
+      v.src = `${info.txBase}?m=${mode}&ss=${at.toFixed(2)}&a=${audio}${aud.ext ? `&ext=${aud.ext}` : ''}${AD() ? `&d=${AD()}` : ''}`;
       paintSub();
       v.play().catch(() => {});
     };
@@ -67,7 +77,7 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
           <button class="icon-btn" id="plPlay" aria-label="Play or pause (Space)">${icon('pause')}</button>
           <button class="icon-btn" id="plB10" aria-label="Back 10 seconds (Left)">${icon('back10')}</button>
           <button class="icon-btn" id="plF10" aria-label="Forward 10 seconds (Right)">${icon('fwd10')}</button>
-          <div class="vol"><button class="icon-btn" id="plMute" aria-label="Mute (M)">${icon('vol')}</button><input type="range" id="plVol" min="0" max="1" step="0.02" aria-label="Volume"></div>
+          <div class="vol"><button class="icon-btn" id="plMute" aria-label="Mute (M)">${icon('vol')}</button><input type="range" id="plVol" min="0" max="2.5" step="0.05" aria-label="Volume (past 100% boosts)"></div>
           <span class="pl-time num" id="plTime">0:00 / 0:00</span>
           <span class="pl-spacer"></span>
           ${d.next ? `<button class="icon-btn" id="plNext" aria-label="Next episode (N)" title="Next episode">${icon('next')}</button>` : ''}
@@ -83,10 +93,14 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
     L.hidden = false; L.classList.remove('mini');
     document.body.style.overflow = 'hidden';
     v = $('#pv');
-    try { v.volume = +(localStorage.getItem('cv-vol') ?? 1); subSize = +(localStorage.getItem('cv-subsize') ?? 30); } catch { /* storage unavailable */ }
+    try { volX = +(localStorage.getItem('cv-vol') ?? 1) || 1; subSize = +(localStorage.getItem('cv-subsize') ?? 30); } catch { /* storage unavailable */ }
     L.style.setProperty('--sub-size', subSize + 'px');
-    $('#plVol').value = v.volume;
+    // Showtrove's sound engine takes over the audio (needs the file served with permission to read it)
+    const ownSound = String(d.src).startsWith('cv:') && !!window.SoundFX;
+    if (ownSound) v.crossOrigin = 'anonymous';
     v.src = d.src;
+    if (ownSound) SoundFX.attach(v).then(ok => { if (ok) setVol(volX, true); });
+    setVol(volX, true);
     subHtml = ''; cues = []; selectSub(curSub);
     if (!subRaf) subRaf = requestAnimationFrame(subLoop);
     // Look inside the file: formats Chromium can't play get converted right away (no silent first seconds)
@@ -102,7 +116,7 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
         for (const pr of prefs) { const i = p.audio.findIndex(a => (LANG3[pr] || [pr]).includes(a.lang)); if (i >= 0) { aud.track = i; break; } }
       }
       if (aud.ext && !(await api.audioExternals(d.file).then(x => { extAudio = x || []; return extAudio; }).catch(() => [])).some(x => x.enc === aud.ext) && !aud.extPicked) aud.ext = null;
-      if (aud.track || aud.ext || AD() || aud.boost) {
+      if (aud.track || aud.ext || AD()) {
         if (aud.track >= (p.audio?.length || 1)) aud.track = 0;
         osd(`Audio: ${audLabel()}`, 2500);
         return startTx(p.video && !p.videoOk && p.video.codec !== 'hevc' ? 'full' : 'audio', resumed ? T() : d.start || 0, aud.track);
@@ -125,7 +139,7 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
     v.addEventListener('pause', () => { setPlayIcon(); wake(); save(); });
     v.addEventListener('timeupdate', tick);
     v.addEventListener('progress', buffered);
-    v.addEventListener('volumechange', () => { $('#plMute').innerHTML = icon(v.muted || v.volume === 0 ? 'mute' : 'vol'); $('#plVol').value = v.muted ? 0 : v.volume; try { localStorage.setItem('cv-vol', v.volume); } catch { /* ignore */ } });
+    v.addEventListener('volumechange', () => { $('#plMute').innerHTML = icon(v.muted || v.volume === 0 ? 'mute' : 'vol'); $('#plVol').value = v.muted ? 0 : volX; });
     v.addEventListener('ended', ended);
     v.addEventListener('error', () => unsupported('file'));
     v.addEventListener('click', () => { if (menu) return closeMenu(); toggle(); });
@@ -136,7 +150,7 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
     $('#plB10').onclick = () => skip(-10);
     $('#plF10').onclick = () => skip(10);
     $('#plMute').onclick = () => { v.muted = !v.muted; };
-    $('#plVol').oninput = e => { v.muted = false; v.volume = +e.target.value; };
+    $('#plVol').oninput = e => setVol(+e.target.value);
     $('#plFull').onclick = () => api.toggleFullscreen();
     $('#plSubs').onclick = e => { e.stopPropagation(); menu?.dataset.kind === 'subs' ? closeMenu() : subsMenu(); };
     $('#plAudio').onclick = e => { e.stopPropagation(); menu?.dataset.kind === 'audio' ? closeMenu() : audioMenu(); };
@@ -422,7 +436,8 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
       ${nativeOnly ? '' : `<div class="stepper"><span>This video (&lt; &gt;)</span><div><button data-ad="-0.05" aria-label="Sound earlier">−</button><output class="num" data-aout>${fmtAd()}</output><button data-ad="0.05" aria-label="Sound later">+</button></div></div>
       ${window.DevDelay ? `<div class="stepper" title="Saved for this device and used for every video"><span>${esc(DevDelay.short())}</span><div><button data-dd="-0.05" aria-label="Sound earlier on this device">−</button><output class="num" data-ddout>${DevDelay.fmt(DevDelay.get())}</output><button data-dd="0.05" aria-label="Sound later on this device">+</button></div></div>
       <button class="opt" data-a="calib">${icon('headphones')}<span>Sync sound for this device…</span></button>` : ''}
-      <button class="opt ${aud.boost ? 'sel' : ''}" data-a="dlg">${icon('check')}<span>Dialogue boost <small>(louder speech, quieter explosions)</small></span></button>`}
+      `}
+      ${window.SoundFX?.active ? `<h4>Sound</h4>${Object.entries(SoundFX.MODES).map(([k, m]) => `<button class="opt ${SoundFX.mode === k ? 'sel' : ''}" data-snd="${k}">${icon('check')}<span>${m.label} <small>(${m.hint})</small></span></button>`).join('')}` : ''}
       <h4>Speed</h4>${speeds.map(s => `<button class="opt ${v.playbackRate === s ? 'sel' : ''}" data-sp="${s}">${icon('check')}<span class="num">${s === 1 ? 'Normal' : s + '×'}</span></button>`).join('')}
       ${ctx?.item?.type === 'tv' ? `<h4>Skip intro for this show</h4>
         ${T() < 900 ? `<button class="opt" data-intro="end">${icon('skip')}The intro ends here (${fmtTime(T())})</button>` : ''}
@@ -434,6 +449,7 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.at) { at.forEach((t, i) => { t.enabled = i === +b.dataset.at; }); audioMenu(); }
       if (b.dataset.c) { const c = list.find(x => x.key === b.dataset.c); if (c) { closeMenu(); setAudio(c); } }
+      if (b.dataset.snd) { SoundFX.setMode(b.dataset.snd); osd(`Sound: ${SoundFX.MODES[b.dataset.snd].label}`, 1500); audioMenu(); return; }
       if (b.dataset.ad) shiftAudio(+b.dataset.ad);
       if (b.dataset.dd) shiftDev(+b.dataset.dd);
       if (b.dataset.a === 'calib') { closeMenu(); const was = !v.paused; v.pause(); DevDelay.calibrate(() => { osd(`${DevDelay.short()}: sound ${DevDelay.fmt(DevDelay.get())}`, 2500); applyDev(); }); if (was) { const w = setInterval(() => { if (!document.querySelector('.dd-cal')) { clearInterval(w); v.play().catch(() => {}); } }, 300); } }
@@ -575,8 +591,8 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
     const map = {
       ' ': toggle, k: toggle, enter: () => api.toggleFullscreen(),
       arrowleft: () => skip(e.shiftKey ? -60 : e.ctrlKey ? -30 : -10), arrowright: () => skip(e.shiftKey ? 60 : e.ctrlKey ? 30 : 10),
-      arrowup: () => { v.volume = Math.min(1, v.volume + 0.05); osd(`Volume ${Math.round(v.volume * 100)}%`); },
-      arrowdown: () => { v.volume = Math.max(0, v.volume - 0.05); osd(`Volume ${Math.round(v.volume * 100)}%`); },
+      arrowup: () => { setVol(volX + 0.05); osd(`Volume ${Math.round(volX * 100)}%${volX > 1 ? ' (boosted)' : ''}`); },
+      arrowdown: () => { setVol(volX - 0.05); osd(`Volume ${Math.round(volX * 100)}%`); },
       m: () => { v.muted = !v.muted; osd(v.muted ? 'Muted' : 'Sound on'); },
       f: () => api.toggleFullscreen(),
       p: () => setMini(true),
@@ -710,7 +726,7 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
   /* ---------- Close ---------- */
   function teardown(hide = true) {
     save();
-    api.stopConvert?.(); txs = null;
+    api.stopConvert?.(); txs = null; window.SoundFX?.detach();
     clearTimeout(hideT); clearTimeout(nextT); clearTimeout(audioCheckT); clearTimeout(saveT); saveT = 0;
     removeEventListener('keydown', keys, true);
     aiOff?.(); aiOff = null;
@@ -747,7 +763,7 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
     if (c.cmd === 'toggle') toggle();
     else if (c.cmd === 'skip') skip(+c.by || 10);
     else if (c.cmd === 'seek') seekTo(+c.to || 0);
-    else if (c.cmd === 'vol') { v.volume = Math.max(0, Math.min(1, +c.v)); v.muted = false; osd(`Volume ${Math.round(v.volume * 100)}%`); }
+    else if (c.cmd === 'vol') { setVol(+c.v); osd(`Volume ${Math.round(volX * 100)}%`); }
     else if (c.cmd === 'mute') { v.muted = !v.muted; osd(v.muted ? 'Muted' : 'Sound on'); }
     else if (c.cmd === 'next' && data.next) playNext();
     else if (c.cmd === 'stop') close();

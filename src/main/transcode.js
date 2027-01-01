@@ -161,7 +161,7 @@ function analyzeStart(file, ss = 0, audio = 0, { mode = 'audio', ext = false } =
 
 let current = null; // one conversion at a time per screen: a new seek replaces the old stream
 const slots = {};
-function stream(file, { ss = 0, audio = 0, mode = 'audio', slot = 'local', maxWidth = 1920, ext = null, delay = 0, boost = false } = {}) {
+function stream(file, { ss = 0, audio = 0, mode = 'audio', slot = 'local', maxWidth = 1920, ext = null, delay = 0, boost = false, multi = false } = {}) {
   if (!ffmpegPath) throw new Error('Converter not available');
   if (slot === 'local' && current) { try { current.kill('SIGKILL'); } catch { /* gone */ } }
   if (slot !== 'local' && slots[slot]) { try { slots[slot].kill('SIGKILL'); } catch { /* gone */ } }
@@ -180,7 +180,7 @@ function stream(file, { ss = 0, audio = 0, mode = 'audio', slot = 'local', maxWi
   else if (delay < 0) af.push(`atrim=start=${(-delay).toFixed(3)}`, 'asetpts=PTS-STARTPTS');
   if (boost) af.push('acompressor=threshold=0.06:ratio=5:attack=8:release=250:makeup=5', 'alimiter=limit=0.95');
   if (af.length) args.push('-af', af.join(','));
-  args.push('-avoid_negative_ts', 'make_zero', '-c:a', 'aac', '-b:a', '192k', '-ac', '2', '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', 'pipe:1');
+  args.push('-avoid_negative_ts', 'make_zero', '-c:a', 'aac', ...(multi ? ['-b:a', '384k', '-ac', '6'] : ['-b:a', '192k', '-ac', '2']), '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', 'pipe:1');
   const proc = spawn(ffmpegPath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   proc.stderr.on('data', d => console.log('[ffmpeg]', String(d).trim().slice(0, 300)));
   if (slot === 'local') current = proc; else slots[slot] = proc;

@@ -35,7 +35,9 @@ const MIME = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', 
 // cv://media/<b64>  video streaming with seek (HTTP range) support
 // cv://sub/<b64>    subtitle converted to WebVTT
 function registerProtocol() {
-  protocol.handle('cv', async (req) => {
+  // Every cv:// answer may be read by the page (subtitles are fetched; the sound engine taps the video), so all allow it
+  const cors = fn => async req => { const r = await fn(req); try { r.headers.set('Access-Control-Allow-Origin', '*'); } catch { /* read-only headers */ } return r; };
+  protocol.handle('cv', cors(async (req) => {
     const u = new URL(req.url);
     const kind = u.hostname;
     const arg = decodeURIComponent(u.pathname.slice(1));
@@ -79,7 +81,7 @@ function registerProtocol() {
         const fullMode = q.get('m') === 'full';
         const auto = await tx.analyzeStart(file, ss, audio, { mode: fullMode ? 'full' : 'audio', ext: !!extArg });
         const s = tx.stream(file, { ss, audio, mode: q.get('m') === 'full' ? 'full' : 'audio',
-          ext: extArg ? dec(extArg) : null, delay: Math.max(-10, Math.min(10, (+q.get('d') || 0) + auto.delta)), boost: q.get('dlg') === '1' });
+          ext: extArg ? dec(extArg) : null, delay: Math.max(-10, Math.min(10, (+q.get('d') || 0) + auto.delta)), boost: false, multi: !extArg && /^[5-7]\.1/.test((await tx.probe(file).catch(() => null))?.audio?.[audio]?.channels || '') });
         req.signal?.addEventListener?.('abort', s.kill);
         return new Response(s.body, { headers: { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store' } });
       }
@@ -101,7 +103,7 @@ function registerProtocol() {
       }
     } catch (e) { return new Response(String(e.message), { status: 404 }); }
     return new Response('not found', { status: 404 });
-  });
+  }));
 }
 
 function send(ch, data) { if (win && !win.isDestroyed()) win.webContents.send(ch, data); }
