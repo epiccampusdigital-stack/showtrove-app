@@ -83,6 +83,7 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
           ${d.next ? `<button class="icon-btn" id="plNext" aria-label="Next episode (N)" title="Next episode">${icon('next')}</button>` : ''}
           <button class="icon-btn" id="plSubs" aria-label="Subtitles (S)" title="Subtitles">${icon('cc')}</button>
           <button class="icon-btn" id="plAudio" aria-label="Audio, speed and sync (A cycles tracks)" title="Audio, speed and sync (A cycles tracks)">${icon('audio')}</button>
+ <button class="icon-btn" id="plTogether" aria-label="Watch together" title="Watch together with a friend on another PC">${icon('users')}</button>
           <button class="icon-btn" id="plPop" aria-label="Pop out (O)" title="Pop out: keep watching in a small window over your other apps (O)">${icon('popout')}</button>
           <button class="icon-btn" id="plMini" aria-label="Mini player (P)" title="Keep watching while you browse (P)">${icon('pip')}</button>
           <button class="icon-btn" id="plFull" aria-label="Full screen (F)">${icon('full')}</button>
@@ -151,6 +152,7 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
     $('#plF10').onclick = () => skip(10);
     $('#plMute').onclick = () => { v.muted = !v.muted; };
     $('#plVol').oninput = e => setVol(+e.target.value);
+    $('#plTogether').onclick = () => window.Together?.ask();
     $('#plFull').onclick = () => api.toggleFullscreen();
     $('#plSubs').onclick = e => { e.stopPropagation(); menu?.dataset.kind === 'subs' ? closeMenu() : subsMenu(); };
     $('#plAudio').onclick = e => { e.stopPropagation(); menu?.dataset.kind === 'audio' ? closeMenu() : audioMenu(); };
@@ -761,6 +763,9 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
   function remote(c) {
     if (!isOpen()) return;
     if (c.cmd === 'toggle') toggle();
+    else if (c.cmd === 'play') { if (v.paused) v.play().catch(() => {}); }
+    else if (c.cmd === 'pause') { if (!v.paused) v.pause(); }
+    else if (c.cmd === 'rate') { v.playbackRate = Math.max(0.5, Math.min(2, +c.v || 1)); }
     else if (c.cmd === 'skip') skip(+c.by || 10);
     else if (c.cmd === 'seek') seekTo(+c.to || 0);
     else if (c.cmd === 'vol') { setVol(+c.v); osd(`Volume ${Math.round(volX * 100)}%`); }
@@ -771,5 +776,5 @@ const loadAud = () => { try { const a = JSON.parse(localStorage.getItem(audKey()
     else if (c.cmd === 'audio') cycleAudio();
     else if (c.cmd === 'sub') { selectSub(+c.i); osd(+c.i < 0 ? 'Subtitles off' : subs[+c.i]?.label || ''); }
   }
-  return { open, close, isOpen, isMini, setMini, state, remote };
+  return { open, close, isOpen, isMini, setMini, state, remote, context: () => ({ season: ctx?.season ?? null, episode: ctx?.episode ?? null }) };
 })();

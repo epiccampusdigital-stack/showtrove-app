@@ -737,6 +737,8 @@ document.addEventListener('click', e => {
   if (t.dataset.genre) { S.lib[S.view].genre = t.dataset.genre; return render(); }
   if (t.dataset.act === 'pick') { e.preventDefault(); return openPicker(); }
   if (t.dataset.act === 'wall') { e.preventDefault(); return openWall(); }
+  if (t.dataset.act === 'together') { e.preventDefault(); return Together.ask(); }
+  if (t.dataset.act === 'stats') { e.preventDefault(); return Stats.open(); }
   if (t.dataset.act === 'profiles') { e.preventDefault(); return openProfileMenu(t); }
   if (t.dataset.act === 'storage') { e.preventDefault(); return openStorage(); }
   if (t.dataset.act === 'tidy') { e.preventDefault(); return openTidy(); }

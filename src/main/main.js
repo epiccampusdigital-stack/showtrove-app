@@ -304,8 +304,27 @@ ipcMain.handle('set-intro', (_e, { id, start, end }) => {
 });
 ipcMain.handle('save-progress', (_e, { file, pos, dur }) => {
   if (!file || !dur) return;
-  store.data.progress[file] = { pos, dur, at: Date.now() };
+  const now = Date.now(), prev = store.data.progress[file];
+  // Watch log for Stats: only time that really played forward since the last save (seeks and old sessions don't count)
+  if (prev?.at && pos > prev.pos) {
+    const dt = (now - prev.at) / 1000, dp = pos - prev.pos;
+    if (dt < 180 && dp <= dt * 2.2 + 2) {
+      const log = store.data.watchLog ||= { since: now, days: {} };
+      const d = new Date(now), key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const day = log.days[key] ||= { s: 0, f: {}, h: Array(24).fill(0) };
+      day.s = Math.round(day.s + dp); day.f[file] = Math.round((day.f[file] || 0) + dp); day.h[d.getHours()] = Math.round(day.h[d.getHours()] + dp);
+    }
+  }
+  store.data.progress[file] = { pos, dur, at: now };
   store.save();
+});
+ipcMain.handle('watch-log', () => store.data.watchLog || { since: Date.now(), days: {} });
+// Save a picture the app made (the Stats card) where the user chooses
+ipcMain.handle('save-image', async (_e, dataUrl, name) => {
+  const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('pictures'), name || 'Showtrove.png'), filters: [{ name: 'PNG image', extensions: ['png'] }] });
+  if (r.canceled || !r.filePath) return null;
+  await fs.promises.writeFile(r.filePath, Buffer.from(String(dataUrl).split(',')[1] || '', 'base64'));
+  return r.filePath;
 });
 
 // ---------- Library ----------
