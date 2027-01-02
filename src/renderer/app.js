@@ -293,7 +293,7 @@ function discoverHtml() {
   return `<div class="page discover">
     <div class="page-head"><h1>Discover</h1><span class="count">${d ? `Region ${esc(d.region)}` : ''}</span>
       ${d ? `<button class="btn quiet sm" data-act="disc-refresh">${icon('refresh')}Refresh</button>` : ''}</div>
-    ${newsHtml}${body}</div>`;
+    ${comingUpHtml()}${newsHtml}${body}</div>`;
 }
 async function openDiscoverItem(key) {
   const [kind, idS] = key.split(':'); const id = +idS;
@@ -363,7 +363,6 @@ function homeHtml() {
   const G = collectionGroups();
   const L = (x, i) => anyCard(x, i, true), P = (x, i) => anyCard(x, i);
   if (cont.length) out += rowHtml('Continue watching', cont.map(wideCardHtml).join(''));
-  out += comingUpHtml();
   out += moodHtml();
   const flags = flagged(all);
   if (flags.length) out += rowHtml(`Flagged · ${flags.length}`, flags.slice(0, 30).map((it, i) => cardHtml(it, i)).join(''), 'flagged');
@@ -384,7 +383,6 @@ function homeHtml() {
 
 /* ---------- Coming up: a countdown timeline of your shows' next episodes and new films in cinemas ---------- */
 function comingUpHtml() {
-  if (!S.discover && hasKey('tmdbKey')) setTimeout(() => loadDiscover().then(() => { if (S.view === 'home' && S.discover && !$('#comingUp')) rerender(); }), 1500);
   const daysTo = d => Math.round((new Date(d + 'T00:00:00') - new Date(today() + 'T00:00:00')) / 864e5);
   const list = [];
   for (const it of S.items) {
@@ -738,7 +736,6 @@ document.addEventListener('click', e => {
   if (t.dataset.act === 'pick') { e.preventDefault(); return openPicker(); }
   if (t.dataset.act === 'wall') { e.preventDefault(); return openWall(); }
   if (t.dataset.act === 'together') { e.preventDefault(); return Together.ask(); }
-  if (t.dataset.act === 'stats') { e.preventDefault(); return Stats.open(); }
   if (t.dataset.act === 'profiles') { e.preventDefault(); return openProfileMenu(t); }
   if (t.dataset.act === 'storage') { e.preventDefault(); return openStorage(); }
   if (t.dataset.act === 'tidy') { e.preventDefault(); return openTidy(); }
@@ -1518,11 +1515,11 @@ function openPicker(result = null) {
 }
 
 /* ---------- Top bar that always fits: tabs fold into a menu when the window is narrow ---------- */
-const VIEW_NAMES = { home: 'Home', movies: 'Movies', tv: 'TV shows', music: 'Music', books: 'Books', discover: 'Discover', search: 'Search' };
+const VIEW_NAMES = { home: 'Home', movies: 'Movies', tv: 'TV shows', music: 'Music', books: 'Books', dj: 'DJ', discover: 'Discover', search: 'Search' };
 function fitTopbar() {
   const bar = $('.topbar'); if (!bar) return;
   const b = document.body;
-  b.classList.remove('nav-compact', 'nav-tight');
+  b.classList.remove('nav-slim', 'nav-compact', 'nav-tight');
   // too wide = spills past the edge, or the middle part runs into the buttons on the right
   const over = () => {
     if (bar.scrollWidth > bar.clientWidth + 1) return true;
@@ -1533,13 +1530,16 @@ function fitTopbar() {
     return m.right > r.left - 10 || (l && m.left < l.right + 10) || acts.scrollWidth > acts.clientWidth + 1;
   };
   $('#viewMenu').hidden = true;
+  if (over()) b.classList.add('nav-slim');
   if (over()) { b.classList.add('nav-compact'); $('#viewMenu').hidden = false; }
   if (over()) b.classList.add('nav-tight');
   $('#viewMenuLabel').textContent = VIEW_NAMES[S.view] || 'Home';
 }
 new ResizeObserver(() => fitTopbar()).observe(document.documentElement);
+$('#searchBox').addEventListener('focusin', () => fitTopbar());
+$('#searchBox').addEventListener('focusout', () => fitTopbar());
 $('#viewMenu').onclick = e => {
-  const el = popover(e.currentTarget, ['home', 'movies', 'tv', 'music', 'books', 'discover'].map(v => `<button class="pm-item" data-go="${v}" aria-current="${S.view === v}"><span><b>${VIEW_NAMES[v]}</b></span>${S.view === v ? icon('check') : ''}</button>`).join(''), 'view-pop');
+  const el = popover(e.currentTarget, ['home', 'movies', 'tv', 'music', 'books', 'dj', 'discover'].map(v => `<button class="pm-item" data-go="${v}" aria-current="${S.view === v}"><span><b>${VIEW_NAMES[v]}</b></span>${S.view === v ? icon('check') : ''}</button>`).join(''), 'view-pop');
   const r = e.currentTarget.getBoundingClientRect();
   el.style.right = 'auto'; el.style.left = `${Math.max(12, r.left)}px`;
   $$('[data-go]', el).forEach(x => x.onclick = () => { el.remove(); go(x.dataset.go); fitTopbar(); });
@@ -1569,7 +1569,8 @@ function popover(anchor, inner, cls = '') {
 function openProfileMenu(anchor) {
   const el = popover(anchor, `<div class="pm-head">Who's watching?</div>
     ${S.profiles.map(p => `<button class="pm-item" data-prof="${esc(p.id)}" aria-current="${p.id === S.activeProfile}">${avatarHtml(p)}<span><b>${esc(p.name)}</b>${p.kids ? '<small>Kids</small>' : ''}</span>${p.id === S.activeProfile ? icon('check') : ''}</button>`).join('')}
-    <hr><button class="pm-item quiet" data-manage>${icon('settings')}<span><b>Manage profiles</b></span></button>`);
+    <hr><button class="pm-item quiet" data-stats>${icon('chart')}<span><b>Your stats</b><small>Year in review</small></span></button>
+    <button class="pm-item quiet" data-manage>${icon('settings')}<span><b>Manage profiles</b></span></button>`);
   $$('[data-prof]', el).forEach(b => b.onclick = async () => {
     el.remove();
     const to = S.profiles.find(p => p.id === b.dataset.prof);
@@ -1583,6 +1584,7 @@ function openProfileMenu(anchor) {
     toast(`Hi ${to.name}`, 'ok');
     go('home');
   });
+  $('[data-stats]', el).onclick = () => { el.remove(); Stats.open(); };
   $('[data-manage]', el).onclick = async () => {
     el.remove();
     if (kidsMode() && (await api.pinStatus()).set && !(await pinFlow('enter'))) return;

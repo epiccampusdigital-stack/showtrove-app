@@ -1438,6 +1438,17 @@ body.win .modal-layer { padding-top: 48px; }
 .view-menu { display: inline-flex; align-items: center; gap: 6px; justify-self: center; height: 38px; padding: 0 14px 0 16px; border: 0; border-radius: 99px; background: oklch(1 0 0 / .1); backdrop-filter: blur(20px); color: var(--text); font: 600 14.5px/1 var(--font-ui); cursor: pointer; }
 .view-menu .ic { width: 16px; height: 16px; opacity: .7; }
 .view-menu:hover { background: oklch(1 0 0 / .16); }
+/* The tabs get the room first: the middle column takes whatever the logo and buttons leave, and a crowded bar shrinks the search box to its icon */
+.topbar { grid-template-columns: auto minmax(0, 1fr) auto; }
+.topbar .switch, .view-menu { justify-self: center; }
+body.nav-slim .topbar { gap: 8px; padding-left: 24px; }
+body.nav-slim .brand span { display: none; }
+body.nav-slim .switch button { padding: 0 11px; font-size: 14px; }
+body.nav-slim .top-actions { gap: 2px; }
+body.nav-slim .search { width: 42px; padding: 0 11px; transition: none; }
+body.nav-slim .search input:not(:focus) { width: 0; opacity: 0; }
+body.nav-slim .search kbd { display: none; }
+body.nav-slim .search:focus-within { width: 220px; }
 body.nav-compact .topbar .switch { display: none; }
 body.nav-tight #refreshBtn, body.nav-tight #pickBtn { display: none; }
 .view-pop { min-width: 200px; }
