@@ -81,3 +81,20 @@ class Limit extends AudioWorkletProcessor {
   }
 }
 registerProcessor('st-djlimit', Limit);
+
+/* Set recorder: master output → 16-bit stereo, sent to the main thread about every half second */
+class Rec extends AudioWorkletProcessor {
+  constructor() { super(); this.on = false; this.buf = new Int16Array(sampleRate); this.n = 0; this.port.onmessage = e => { if (e.data === 'start') { this.on = true; this.n = 0; } else if (e.data === 'stop') { this.flush(); this.on = false; this.port.postMessage({ t: 'stopped' }); } }; }
+  flush() { if (!this.n) return; const out = this.buf.slice(0, this.n); this.port.postMessage({ t: 'pcm', b: out.buffer }, [out.buffer]); this.n = 0; }
+  process(inputs) {
+    const inp = inputs[0]; if (!this.on || !inp || !inp.length) return true;
+    const a = inp[0], b = inp[1] || inp[0];
+    for (let i = 0; i < a.length; i++) {
+      const l = Math.max(-1, Math.min(1, a[i])), r = Math.max(-1, Math.min(1, b[i]));
+      this.buf[this.n++] = l < 0 ? l * 32768 : l * 32767; this.buf[this.n++] = r < 0 ? r * 32768 : r * 32767;
+      if (this.n >= this.buf.length) this.flush();
+    }
+    return true;
+  }
+}
+registerProcessor('st-djrec', Rec);

@@ -2,7 +2,7 @@
    Built for mouse and keyboard first (press ? for keys). */
 /* global DJE, A, esc, icon, img, toast, api */
 const DJC = (() => {
-  let L = null, raf = 0, off = null, list = [], sortK = 'title', sortDir = 1, filt = 'all', q = '';
+  let fxPaint = () => {}, L = null, raf = 0, off = null, list = [], sortK = 'title', sortDir = 1, filt = 'all', q = '';
   const E = DJE, D = E.decks, S = E.set;
   const $ = (s, r = L) => r.querySelector(s), $$ = (s, r = L) => [...r.querySelectorAll(s)];
   const fmt = (t, tenths) => { t = Math.max(0, t || 0); const m = Math.floor(t / 60), s = t - m * 60; return `${m}:${(tenths ? s.toFixed(1) : Math.floor(s).toString()).padStart(tenths ? 4 : 2, '0')}`; };
@@ -27,8 +27,10 @@ const DJC = (() => {
         <span class="dj-phrase" title="16-bar phrase"><i></i></span>
         <span class="dj-phase" title="Beat phase against the master deck"><i></i></span>
         <span class="dj-pitchro num">0.00%</span>
+        <button class="dj-gridbtn" data-a="grid" title="Fix the beat grid">GRID</button>
       </div>
-      <canvas class="dj-over" title="Click to jump (needle search)"></canvas>
+      <div class="dj-overwrap"><canvas class="dj-over" title="Click to jump (needle search)"></canvas>
+        <div class="dj-gridbar" hidden><span>Beat grid</span><button data-g="-10" title="Grid earlier">◀ 10 ms</button><button data-g="10" title="Grid later">10 ms ▶</button><button data-g="here" title="Beat 1 is where the track is now">1 here</button><button data-g="half" title="Half the BPM">BPM ½×</button><button data-g="double" title="Double the BPM">BPM 2×</button><button data-g="tap" title="Tap 4+ times on the beat">TAP</button><button data-a="grid" aria-label="Close grid">✕</button></div></div>
       <div class="dj-body">
         <div class="dj-pads">
           <div class="dj-hot">${Array.from({ length: 8 }, (_, n) => `<button data-hot="${n}" style="--c:${COL[n]}" title="Hot cue ${n + 1} (right-click to delete)">${n + 1}</button>`).join('')}</div>
@@ -66,6 +68,13 @@ const DJC = (() => {
       </div>
       ${chHtml(1)}
       <div class="dj-xf"><span>A</span><input type="range" id="djXf" min="0" max="1" step="0.002" value="0.5" aria-label="Crossfader"><span>B</span></div>
+      <div class="dj-fx">
+        <select data-fx="type" aria-label="Beat FX">${Object.entries(E.FXTYPES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
+        <div class="dj-fxb"><button data-fxb="-1" aria-label="Shorter">◀</button><b class="num" data-fxbeats>1</b><button data-fxb="1" aria-label="Longer">▶</button></div>
+        <div class="dj-fxt"><button data-fxt="0">A</button><button data-fxt="2">M</button><button data-fxt="1">B</button></div>
+        ${knob('fx.level', 'LEVEL', 0, 1, 0.5)}
+        <button class="dj-fxon" data-fxon title="Beat FX on/off (F)">FX</button>
+      </div>
     </div>`;
   function layout() {
     return `<div class="dj" id="djLayer" tabindex="-1">
@@ -75,6 +84,7 @@ const DJC = (() => {
         <label class="dj-out">${icon('headphones')}<select data-out="phonesOut" aria-label="Headphones output"></select></label>
         <span class="dj-phst"></span>
         <span style="flex:1"></span>
+        <button class="dj-rec" data-a="rec" title="Record your set (WAV + MP3 + tracklist)"><i></i><span>REC</span><b class="num"></b></button>
         <span class="dj-clock num"></span>
         <button class="dj-tb" data-a="keys">Keys</button><button class="dj-tb" data-a="settings">Settings</button><button class="dj-tb dj-x" data-a="close" aria-label="Close DJ">${icon('x')}</button>
       </header>
@@ -82,7 +92,7 @@ const DJC = (() => {
       <section class="dj-main">${deckHtml(0)}${mixerHtml()}${deckHtml(1)}</section>
       <section class="dj-browser">
         <div class="dj-btools"><input class="dj-search" placeholder="Search songs, artists…" aria-label="Search"><div class="dj-seg">
-          <button data-f="all" class="on">All</button><button data-f="m0">Fits A</button><button data-f="m1">Fits B</button><button data-f="recent">Recent</button></div>
+          <button data-f="all" class="on">All</button><button data-f="m0">Fits A</button><button data-f="m1">Fits B</button><button data-f="recent">Recent</button><button data-f="hist">History</button></div>
           <span class="dj-count"></span><button class="dj-tb" data-a="addfolder">${icon('folder')}Add music folder</button></div>
         <div class="dj-head"><span></span><button data-s="title">Title</button><button data-s="artist">Artist</button><button data-s="bpm">BPM</button><button data-s="key">Key</button><button data-s="energy">Energy</button><button data-s="dur">Time</button><span>Load</span></div>
         <div class="dj-list" role="list"></div>
@@ -116,6 +126,7 @@ const DJC = (() => {
     else if (ev === 'loaded' || ev === 'loading') paintDeck(d);
     else if (['state', 'tempo', 'cue', 'loop', 'mix', 'seek'].includes(ev)) D.forEach(paintDeck);
     else if (ev === 'route') paintPhones();
+    else if (ev === 'history' && filt === 'hist') buildList();
     else if (ev === 'end' && S.playMode === 'continue') { /* next track on the same deck */ const i = list.findIndex(t => t.path === d.track?.path); if (i >= 0 && list[i + 1]) d.load(list[i + 1]).then(ok => ok && d.play()); }
   }
 
@@ -172,6 +183,7 @@ const DJC = (() => {
     if (!L) return;
     raf = requestAnimationFrame(frame);
     const now = new Date(); const ck = $('.dj-clock'); if (ck) ck.textContent = now.toTimeString().slice(0, 5);
+    if (E.recording) { const rb = $('.dj-rec b'); if (rb) rb.textContent = fmt(E.recElapsed()); }
     D.forEach((d, i) => { drawZoom(d, $(`.dj-waves .w${i}`)); drawDeckLive(d); });
     const ml = E.masterLevel(); $$('.dj-mvu .dj-vu i').forEach((el, i) => el.style.setProperty('--v', Math.min(1, ml[i] || 0)));
     D.forEach(d => { const v = $(`.dj-ch[data-d="${d.i}"] .dj-vu i`); if (v) v.style.setProperty('--v', Math.min(1, d.level())); });
@@ -255,7 +267,8 @@ const DJC = (() => {
     if (filt === 'm0' || filt === 'm1') {
       const d = D[+filt[1]].track; if (d) all = all.filter(t => t.bpm && Math.min(Math.abs(t.bpm - d.bpm), Math.abs(t.bpm * 2 - d.bpm), Math.abs(t.bpm / 2 - d.bpm)) / d.bpm < 0.06 && keyOk(t.key, d.key) !== false);
     }
-    if (filt === 'recent') all = all.sort((a, b) => b.added - a.added).slice(0, 200);
+    if (filt === 'hist') { let h = []; try { h = JSON.parse(localStorage.getItem('st-djc-history') || '[]'); } catch { /* ignore */ } const order = [...new Set(h.map(x => x.path).reverse())]; const byP = new Map(all.map(t => [t.path, t])); all = order.map(p => byP.get(p)).filter(Boolean); list = all; }
+    else if (filt === 'recent') all = all.sort((a, b) => b.added - a.added).slice(0, 200);
     else all.sort((a, b) => { const x = a[sortK], y = b[sortK]; return (typeof x === 'number' ? x - y : String(x).localeCompare(String(y))) * sortDir; });
     list = all;
     const shown = all.slice(0, 400), ref = D.find(d => d.playing)?.track || D[0].track || D[1].track;
@@ -276,12 +289,12 @@ const DJC = (() => {
   function knobChange(el, v) {
     const [scope, k] = el.dataset.k.split('.');
     v = Math.max(+el.dataset.min, Math.min(+el.dataset.max, v)); setKnob(el, v);
-    if (scope === 'm') E.setMixer(k, v); else D[+scope[1]].setMix(k, v);
+    if (scope === 'm') E.setMixer(k, v); else if (scope === 'fx') E.setFx('level', v); else D[+scope[1]].setMix(k, v);
   }
   function bindKnobs() {
     $$('.dj-knob').forEach(el => {
       const get = () => +(el.dataset.v ?? el.dataset.def);
-      setKnob(el, el.dataset.k.startsWith('m.') ? E.mixer[el.dataset.k.slice(2)] : +el.dataset.def);
+      setKnob(el, el.dataset.k.startsWith('m.') ? E.mixer[el.dataset.k.slice(2)] : el.dataset.k === 'fx.level' ? E.fx.level : +el.dataset.def);
       el.addEventListener('pointerdown', e => {
         el.setPointerCapture(e.pointerId); const y0 = e.clientY, v0 = get(), span = +el.dataset.max - +el.dataset.min;
         const mv = ev => { let v = v0 + (y0 - ev.clientY) / (ev.shiftKey ? 600 : 160) * span; const def = +el.dataset.def; if (Math.abs(v - def) < span * 0.02) v = def; knobChange(el, v); };
@@ -336,6 +349,7 @@ const DJC = (() => {
       case 'ldouble': d.loopScale(2); break;
       case 'jback': d.jump(-J()); break;
       case 'jfwd': d.jump(J()); break;
+      case 'grid': { const gb = $(`.dj-deck[data-d="${d.i}"] .dj-gridbar`); gb.hidden = !gb.hidden; break; }
       case 'time': E.setSetting('timeMode', S.timeMode === 'remain' ? 'elapsed' : 'remain'); break;
       case 'range': { const R = [6, 10, 16, 100]; E.setSetting('range', R[(R.indexOf(S.range) + 1) % R.length]); D.forEach(x => x.setPitch(x.pitch, true)); D.forEach(paintDeck); break; }
       case 'chcue': d.setCue(!d.cueOn); if (E.phonesState() === 'none') toast('Choose a headphone output at the top (or turn on Split in Settings) to hear the cue'); break;
@@ -348,6 +362,8 @@ const DJC = (() => {
       const el = $(`.dj-deck[data-d="${d.i}"]`);
       bindJog(d, el);
       el.addEventListener('click', e => {
+        const gb = e.target.closest('[data-g]');
+        if (gb) { const g = gb.dataset.g; if (g === 'here') d.gridHere(); else if (g === 'half') d.gridScale(0.5); else if (g === 'double') d.gridScale(2); else if (g === 'tap') { const n = d.tap(); gb.textContent = n < 4 ? `TAP ${n}/4` : 'TAP'; } else d.gridShift(+g); return; }
         const b = e.target.closest('[data-a],[data-hot],[data-loop]'); if (!b) return;
         if (b.dataset.hot) return d.hotcue(+b.dataset.hot, e.shiftKey);
         if (b.dataset.loop) return d.loopBeats(+b.dataset.loop);
@@ -376,10 +392,22 @@ const DJC = (() => {
     $$('.dj-fader').forEach(f => f.addEventListener('input', e => D[+f.dataset.d].setMix('fader', +e.target.value)));
     $('.dj-ch.c0 .dj-chcue').onclick = () => deckAction(D[0], 'chcue'); $('.dj-ch.c1 .dj-chcue').onclick = () => deckAction(D[1], 'chcue');
     $('#djXf').addEventListener('input', e => E.setXf(+e.target.value));
+    const FXB = [0.125, 0.25, 0.5, 0.75, 1, 2, 4, 8];
+    const fxEl = $('.dj-fx');
+    const paintFx = () => { const f = E.fx; $('[data-fx="type"]', fxEl).value = f.type; $('[data-fxbeats]', fxEl).textContent = f.beats < 1 ? (f.beats === 0.75 ? '3/4' : '1/' + 1 / f.beats) : f.beats; $$('[data-fxt]', fxEl).forEach(b => b.classList.toggle('on', +b.dataset.fxt === f.target)); $('[data-fxon]', fxEl).classList.toggle('on', f.on); };
+    fxEl.addEventListener('change', e => { if (e.target.dataset.fx) { E.setFx('type', e.target.value); paintFx(); } });
+    fxEl.addEventListener('click', e => {
+      const b = e.target.closest('[data-fxb],[data-fxt],[data-fxon]'); if (!b) return;
+      if (b.dataset.fxb) E.setFx('beats', FXB[Math.max(0, Math.min(FXB.length - 1, FXB.indexOf(E.fx.beats) + +b.dataset.fxb))]);
+      if (b.dataset.fxt) E.setFx('target', +b.dataset.fxt);
+      if (b.hasAttribute('data-fxon')) E.setFx('on', !E.fx.on);
+      paintFx();
+    });
+    paintFx(); fxPaint = paintFx;
     $('#djXf').addEventListener('dblclick', e => { e.target.value = 0.5; E.setXf(0.5); });
     $$('[data-out]').forEach(s => s.addEventListener('change', () => E.setSetting(s.dataset.out, s.value)));
     try { navigator.mediaDevices.addEventListener('devicechange', fillOutputs); } catch { /* ignore */ }
-    $('.dj-top').addEventListener('click', e => { const a = e.target.closest('[data-a]')?.dataset.a; if (a === 'close') close(); if (a === 'keys') keysHelp(); if (a === 'settings') settings(); });
+    $('.dj-top').addEventListener('click', e => { const a = e.target.closest('[data-a]')?.dataset.a; if (a === 'rec') toggleRec(); if (a === 'close') close(); if (a === 'keys') keysHelp(); if (a === 'settings') settings(); });
     // browser
     $('.dj-search').addEventListener('input', e => { q = e.target.value; buildList(); });
     $('.dj-seg').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (!b) return; filt = b.dataset.f; $$('.dj-seg button').forEach(x => x.classList.toggle('on', x === b)); buildList(); });
@@ -391,13 +419,35 @@ const DJC = (() => {
     L.querySelector('[data-a="addfolder"]').onclick = async () => { try { await api.addAudioFolder('music'); toast('Folder added. Showtrove is reading it — songs appear here as they\'re found.'); } catch (e) { toast(String(e.message || e)); } };
     addEventListener('keydown', keys, true); addEventListener('keyup', keysUp, true);
   }
+  async function toggleRec() {
+    const b = $('.dj-rec');
+    if (E.recording) {
+      b.classList.add('busy'); b.querySelector('span').textContent = 'SAVING';
+      const out = await E.recStop();
+      b.classList.remove('busy', 'on'); b.querySelector('span').textContent = 'REC'; b.querySelector('b').textContent = '';
+      if (out) recDone(out);
+    } else {
+      try { await E.recStart(); b.classList.add('on'); toast('Recording. Everything you hear from the speakers is saved, with a tracklist.'); } catch (e) { toast('Couldn\'t start recording: ' + (e.message || e)); }
+    }
+  }
+  function recDone(out) {
+    document.querySelector('.djk')?.remove();
+    const tl = E.history.filter(h => h.rec).sort((a, b) => a.at - b.at);
+    const el = document.createElement('div'); el.className = 'djk';
+    el.innerHTML = `<div class="djk-card"><h3>Set saved · ${fmt(out.seconds)}</h3>
+      <p class="djk-tip">${esc(out.wav)}${out.mp3 ? '<br>+ MP3 copy' : ''}<br>+ tracklist (.txt) and .cue</p>
+      <ol class="dj-tl">${tl.map(t => `<li><span class="num">${fmt(t.at)}</span> ${esc(t.artist ? t.artist + ' – ' : '')}${esc(t.title)}</li>`).join('') || '<li>No track played long enough to be listed.</li>'}</ol>
+      <div style="display:flex;gap:8px;justify-content:flex-end"><button class="dj-tb" data-open>Show in folder</button><button class="btn primary" data-x>Done</button></div></div>`;
+    document.body.append(el);
+    el.onclick = e => { if (e.target.closest('[data-open]')) api.showInFolder(out.mp3 || out.wav); if (e.target === el || e.target.closest('[data-x]')) el.remove(); };
+  }
   async function load(d, t) { if (!t) return; const ok = await d.load(t); if (ok) { buildList(); if (D[1 - d.i].playing && S.autoSync !== false) { /* leave it to the DJ */ } } }
 
   /* ---------- keyboard: laptop-friendly ---------- */
   const KEYS = [
     ['Z / M', 'Play / pause deck A / B'], ['X / N', 'Cue deck A / B (hold to preview)'], ['C / B', 'Sync deck A / B'],
     ['1–4 / 7–0', 'Hot cues A / B (Shift = delete)'], ['Q W / O P', 'Nudge A / B slower, faster'], ['E / I', '4-beat loop A / B'],
-    ['R / U', 'Reloop / exit loop A / B'], ['[ / ]', 'Headphone cue A / B'], ['← →', 'Crossfader (Shift = all the way)'],
+    ['R / U', 'Reloop / exit loop A / B'], ['[ / ]', 'Headphone cue A / B'], ['F', 'Beat FX on / off'], ['← →', 'Crossfader (Shift = all the way)'],
     ['↑ ↓', 'Move through the song list · Enter loads to the free deck'], ['Ctrl+F', 'Search songs'], ['Esc', 'Close a panel / leave DJ'],
   ];
   function keys(e) {
@@ -406,6 +456,7 @@ const DJC = (() => {
     const map = {
       z: () => A_.toggle(), m: () => B_.toggle(), c: () => deckAction(A_, 'sync'), b: () => deckAction(B_, 'sync'),
       e: () => A_.loopBeats(4), i: () => B_.loopBeats(4), r: () => A_.reloop(), u: () => B_.reloop(),
+      f: () => { E.setFx('on', !E.fx.on); fxPaint(); },
       '[': () => deckAction(A_, 'chcue'), ']': () => deckAction(B_, 'chcue'),
       arrowleft: () => { const v = e.shiftKey ? 0 : Math.max(0, E.xf - 0.05); $('#djXf').value = v; E.setXf(v); },
       arrowright: () => { const v = e.shiftKey ? 1 : Math.min(1, E.xf + 0.05); $('#djXf').value = v; E.setXf(v); },
@@ -465,6 +516,8 @@ const DJC = (() => {
       ['keyNotation', 'Key display', 'sel', [['camelot', 'Camelot (8A, 9B)'], ['musical', 'Musical (Am, C)']]],
       ['timeMode', 'Time display', 'sel', [['remain', 'Remaining'], ['elapsed', 'Elapsed']]],
       ['bpmLow', 'Slowest BPM to detect', 'sel', [[60, '60'], [70, '70'], [85, '85'], [100, '100']], 'House sits at 118–130. 85 stops it being read as 62'],
+      ['historyAfter', 'Counts as played after', 'sel', [[10, '10 seconds'], [30, '30 seconds'], [60, '1 minute']], 'How long a track must be heard on the speakers to enter the history and the tracklist'],
+      ['recMp3', 'Also save an MP3 of recordings', 'bool', null, '320 kbps, next to the WAV. Sets go in Music \\ Showtrove Sets'],
       ['bpmHigh', 'Fastest BPM to detect', 'sel', [[140, '140'], [160, '160'], [175, '175'], [200, '200']]],
     ]],
   ];

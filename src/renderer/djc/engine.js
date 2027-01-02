@@ -1,7 +1,7 @@
 /* Showtrove DJ engine: two decks, a DJM-style mixer, headphone cueing on its own output, sync with phase lock.
    Audio path per channel: deck (in-memory player) → key lock → trim → 3-band EQ → colour filter → fader → crossfader → master.
    The cue (headphone) feed is taken after the filter, before the fader, like a club mixer. */
-/* global A */
+/* global A, api */
 const DJE = (() => {
   const DEF = {
     range: 10, keylock: true, quantize: true, syncMode: 'beat', eqMode: 'eq', xfCurve: 'smooth', chCurve: 'smooth', resonance: 1.4,
@@ -11,7 +11,7 @@ const DJE = (() => {
   };
   const set = Object.assign({}, DEF, (() => { try { return JSON.parse(localStorage.getItem('st-djc-set') || '{}'); } catch { return {}; } })());
   const saveSet = () => { try { localStorage.setItem('st-djc-set', JSON.stringify(set)); } catch { /* ignore */ } };
-  let ctx = null, ready = null, masterIn, masterGain, limiter, merger, cueBus, phonesMixC, phonesMixM, phonesGain, phonesDest, phonesEl, masterAn, recTap;
+  let ctx = null, ready = null, masterIn, masterDry, masterGain, limiter, merger, cueBus, phonesMixC, phonesMixM, phonesGain, phonesDest, phonesEl, masterAn, recTap;
   const listeners = new Set();
   const emit = (ev, d) => listeners.forEach(f => { try { f(ev, d); } catch (e) { console.error(e); } });
   const db = v => Math.pow(10, v / 20);
@@ -24,12 +24,12 @@ const DJE = (() => {
       ctx = new AudioContext({ latencyHint: 'interactive' });
       await ctx.audioWorklet.addModule('djc/deck-worklet.js');
       await ctx.audioWorklet.addModule('djc/vendor/soundtouch-processor.js');
-      masterIn = ctx.createGain();
+      masterIn = ctx.createGain(); masterDry = ctx.createGain();
       masterGain = ctx.createGain(); masterGain.gain.value = db(-3);
       limiter = new AudioWorkletNode(ctx, 'st-djlimit', { outputChannelCount: [2] });
       masterAn = [ctx.createAnalyser(), ctx.createAnalyser()];
       const spl = ctx.createChannelSplitter(2); masterAn.forEach(a => { a.fftSize = 1024; });
-      masterIn.connect(masterGain).connect(limiter); limiter.connect(spl); spl.connect(masterAn[0], 0); spl.connect(masterAn[1], 1);
+      masterIn.connect(masterDry).connect(masterGain).connect(limiter); limiter.connect(spl); spl.connect(masterAn[0], 0); spl.connect(masterAn[1], 1);
       recTap = ctx.createGain(); limiter.connect(recTap);
       cueBus = ctx.createGain();
       phonesMixC = ctx.createGain(); phonesMixM = ctx.createGain(); phonesGain = ctx.createGain();
@@ -240,6 +240,20 @@ const DJE = (() => {
     reloop() { if (!this.loop) return; if (this.loop.on) this.loopOff(); else { this.setLoop(this.loop.a, this.loop.b); this.seek(this.loop.a); } }
     loopScale(f) { if (!this.loop) return; const len = (this.loop.b - this.loop.a) * f; if (len < 0.02 || len > 240) return; this.setLoop(this.loop.a, this.loop.a + len); }
 
+    /* beat grid: fix it by ear if the analysis got it wrong */
+    gridSave() { if (this.track) E_saveGrid(this.track.path, { bpm: this.track.bpm, beat0: this.track.beat0 }); emit('tempo', this); }
+    gridShift(ms) { if (!this.track) return; this.track.beat0 += ms / 1000; this.gridSave(); }
+    gridHere() { if (!this.track) return; this.track.beat0 = this.now(); this.gridSave(); }
+    gridScale(f) { if (!this.track) return; const nb = this.track.bpm * f; if (nb < 50 || nb > 220) return; this.track.bpm = Math.round(nb * 100) / 100; this.gridSave(); }
+    tap() {
+      const now = performance.now(); this.taps = (this.taps || []).filter(t => now - t < 3000); this.taps.push(now);
+      if (this.taps.length >= 4 && this.track) { const iv = (this.taps[this.taps.length - 1] - this.taps[0]) / (this.taps.length - 1); this.track.bpm = Math.round(60000 / iv / this.rate * 10) / 10; this.track.beat0 = this.now(); this.gridSave(); }
+      return this.taps.length;
+    }
+    // beat roll: loop a slice while held, then drop back where the track would have been (slip)
+    rollOn(beats) { if (!this.track) return; this._slipWas = this.slip; if (!this.slip) this.setSlip(true); this.loopBeats(beats); }
+    rollOff() { this.loopOff(); if (!this._slipWas) this.setSlip(false); }
+
     /* tempo */
     setPitch(p, fromSync) {
       const wide = set.range === 100 ? 100 : set.range;
@@ -308,6 +322,7 @@ const DJE = (() => {
     setCue(on) { this.cueOn = on; this.applyMix(); emit('mix', this); }
     level() { const a = this.meter, buf = new Float32Array(a.fftSize); a.getFloatTimeDomainData(buf); let p = 0; for (const x of buf) p = Math.max(p, Math.abs(x)); return p; }
   }
+  const E_saveGrid = (p, g) => saveGrid(p, g);
   const decks = [new Deck(0), new Deck(1)];
   const master = () => decks.find(d => d.isMaster) || null;
   function setMaster(d) { decks.forEach(x => { x.isMaster = x === d; if (x === d) x.synced = false; }); emit('state', d); }
@@ -347,12 +362,123 @@ const DJE = (() => {
     if (k === 'limiter' && limiter) limiter.port.postMessage({ on: v });
     emit('settings', set);
   }
-  let followT = 0;
-  function start() { clearInterval(followT); followT = setInterval(() => decks.forEach(d => d.follow()), 50); }
-  function stop() { clearInterval(followT); decks.forEach(d => d.playing && d.pause()); }
+  /* ---------- Beat FX: one unit, sent to channel A, B or the master, timed to the beat ---------- */
+  const FXTYPES = { echo: 'Echo', delay: 'Delay', reverb: 'Reverb', flanger: 'Flanger', lpf: 'Filter sweep', trans: 'Trans (gate)', roll: 'Roll' };
+  const fx = { type: 'echo', beats: 1, target: 0, level: 0.5, on: false, nodes: null };
+  function reverbIR(sec = 2.8) {
+    const n = Math.round(ctx.sampleRate * sec), ir = ctx.createBuffer(2, n, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3.2); }
+    return ir;
+  }
+  function fxBpm() { const t = fx.target < 2 ? decks[fx.target] : master(); return t?.bpm || master()?.bpm || 124; }
+  function fxBuild() {
+    fxTear();
+    if (!fx.on || !ctx) return;
+    const c = ctx, t = c.currentTime, per = 60 / fxBpm() * fx.beats;
+    if (fx.type === 'roll') { const d = decks[fx.target < 2 ? fx.target : (master()?.i ?? 0)]; d.rollOn(fx.beats); fx.nodes = { roll: d }; return; }
+    // dry path that gets turned down for replacing effects; the effect returns after it, so it isn't turned down too
+    const dk = fx.target < 2 ? decks[fx.target] : null;
+    const src = dk ? dk.fxIn : masterIn, ret = dk ? dk.fxOut : masterDry, outs = dk ? [dk.fader, dk.cueSend] : [masterGain];
+    const input = c.createGain(), wet = c.createGain(); wet.gain.value = 0; wet.gain.setTargetAtTime(fx.level, t, 0.02);
+    const n = { input, wet, src, ret, parts: [] };
+    src.connect(input);
+    if (fx.type === 'echo' || fx.type === 'delay') {
+      const dl = c.createDelay(8), fb = c.createGain(), hp = c.createBiquadFilter();
+      dl.delayTime.value = Math.min(7.9, per); fb.gain.value = fx.type === 'echo' ? 0.55 : 0.25; hp.type = 'highpass'; hp.frequency.value = 250;
+      input.connect(dl); dl.connect(hp).connect(fb).connect(dl); hp.connect(wet); n.parts.push(dl, fb, hp);
+    } else if (fx.type === 'reverb') {
+      const cv = c.createConvolver(); cv.buffer = reverbIR(1.5 + fx.beats * 0.6); const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 300;
+      input.connect(hp).connect(cv).connect(wet); n.parts.push(cv, hp);
+    } else if (fx.type === 'flanger') {
+      const dl = c.createDelay(0.05), lfo = c.createOscillator(), depth = c.createGain(), fb = c.createGain();
+      dl.delayTime.value = 0.004; lfo.frequency.value = 1 / (per * 4); depth.gain.value = 0.003; fb.gain.value = 0.6;
+      lfo.connect(depth).connect(dl.delayTime); input.connect(dl); dl.connect(fb).connect(dl); dl.connect(wet); lfo.start(); n.parts.push(dl, lfo, depth, fb); n.osc = lfo;
+    } else if (fx.type === 'lpf') {
+      const f = c.createBiquadFilter(), lfo = c.createOscillator(), depth = c.createGain();
+      f.type = 'lowpass'; f.Q.value = 6; f.frequency.value = 1500; lfo.frequency.value = 1 / per; depth.gain.value = 1300;
+      lfo.connect(depth).connect(f.frequency); input.connect(f).connect(wet); lfo.start(); n.parts.push(f, lfo, depth); n.osc = lfo;
+      // the dry signal is replaced, not doubled
+      n.duck = ret.gain; ret.gain.setTargetAtTime(1 - fx.level, t, 0.02);
+    } else if (fx.type === 'trans') {
+      const g = c.createGain(), lfo = c.createOscillator(), sh = c.createWaveShaper(), dc = c.createConstantSource();
+      const curve = new Float32Array(256); for (let i = 0; i < 256; i++) curve[i] = i < 128 ? -1 : 1; sh.curve = curve;
+      lfo.type = 'square'; lfo.frequency.value = 1 / per * 2; g.gain.value = 0;
+      lfo.connect(sh); const half = c.createGain(); half.gain.value = 0.5; sh.connect(half).connect(g.gain); dc.offset.value = 0.5; dc.connect(g.gain);
+      input.connect(g).connect(wet); lfo.start(); dc.start(); n.parts.push(g, lfo, sh, dc, half); n.osc = lfo;
+      n.duck = ret.gain; ret.gain.setTargetAtTime(1 - fx.level, t, 0.02);
+    }
+    outs.forEach(o => wet.connect(o));
+    fx.nodes = n;
+  }
+  function fxTear() {
+    const n = fx.nodes; fx.nodes = null; if (!n) return;
+    if (n.roll) { n.roll.rollOff(); return; }
+    const t = ctx.currentTime;
+    n.wet.gain.setTargetAtTime(0, t, fx.type === 'echo' || fx.type === 'reverb' ? 0.6 : 0.02);   // echoes and reverb tail off
+    if (n.duck) n.duck.setTargetAtTime(1, t, 0.02);
+    try { n.src.disconnect(n.input); } catch { /* ignore */ }
+    setTimeout(() => { try { n.wet.disconnect(); n.osc?.stop(); n.parts.forEach(p => p.disconnect?.()); } catch { /* ignore */ } }, 4000);
+  }
+  function setFx(k, v) {
+    fx[k] = v;
+    if (k === 'level' && fx.nodes && !fx.nodes.roll) { const t = ctx.currentTime; fx.nodes.wet.gain.setTargetAtTime(v, t, 0.02); if (fx.nodes.duck) fx.nodes.duck.setTargetAtTime(1 - v, t, 0.02); }
+    else if (fx.on) fxBuild(); else fxTear();
+    emit('fx', fx);
+  }
+
+  /* ---------- recording and the tracklist ---------- */
+  let recNode = null, recOn = false, recStart = 0, recT0 = 0;
+  const history = [];       // [{ at (s into the set or session), title, artist, bpm, key, path }]
+  const hist = { audibleSince: [null, null], logged: [null, null], t0: Date.now() };
+  function xfGain(d) { const x = xfPos; if (set.xfCurve === 'sharp') return d.i ? (x > 0.05 ? 1 : x / 0.05) : (x < 0.95 ? 1 : (1 - x) / 0.05); return d.i ? Math.min(1, Math.sin(x * Math.PI / 2) * Math.SQRT2) : Math.min(1, Math.cos(x * Math.PI / 2) * Math.SQRT2); }
+  function audible(d) { return d.playing && !d.previewing && d.track && d.mix.fader > 0.05 && xfGain(d) > 0.1; }
+  function trackHistory() {
+    const now = Date.now();
+    decks.forEach(d => {
+      const k = d.i, path = d.track?.path;
+      if (!audible(d)) { hist.audibleSince[k] = null; return; }
+      if (hist.audibleSince[k] == null) hist.audibleSince[k] = { t: now, path };
+      if (hist.logged[k] === path) return;
+      if (now - hist.audibleSince[k].t >= set.historyAfter * 1000) {
+        hist.logged[k] = path;
+        const at = recOn ? (hist.audibleSince[k].t - recT0) / 1000 : (hist.audibleSince[k].t - hist.t0) / 1000;
+        const e = { at: Math.max(0, at), title: d.track.title || '', artist: d.track.artist || '', bpm: d.track.bpm, key: d.track.key, path, rec: recOn };
+        history.push(e); emit('history', e);
+        try { const all = JSON.parse(localStorage.getItem('st-djc-history') || '[]'); all.push({ ...e, when: now }); localStorage.setItem('st-djc-history', JSON.stringify(all.slice(-500))); } catch { /* ignore */ }
+      }
+    });
+  }
+  async function recStartFn() {
+    await init();
+    if (recOn) return;
+    if (!recNode) { recNode = new AudioWorkletNode(ctx, 'st-djrec', { numberOfOutputs: 0 }); recTap.connect(recNode); recNode.port.onmessage = e => { if (e.data.t === 'pcm') api.djRecChunk(e.data.b); else if (e.data.t === 'stopped') recNode._stopped?.(); }; }
+    const r = await api.djRecStart({ rate: ctx.sampleRate });
+    recOn = true; recStart = performance.now(); recT0 = Date.now();
+    // whatever is already playing counts from the first second
+    decks.forEach(d => { hist.logged[d.i] = null; if (audible(d)) hist.audibleSince[d.i] = { t: recT0, path: d.track.path }; });
+    history.length = 0;
+    recNode.port.postMessage('start'); emit('rec', { on: true, file: r.file });
+  }
+  async function recStopFn() {
+    if (!recOn) return null;
+    trackHistory();
+    // a track that was playing when you stopped counts even if it was on for less than the threshold
+    decks.forEach(d => { const a = hist.audibleSince[d.i]; if (a && hist.logged[d.i] !== a.path && d.track) history.push({ at: (a.t - recT0) / 1000, title: d.track.title, artist: d.track.artist, bpm: d.track.bpm, key: d.track.key, path: d.track.path, rec: true }); });
+    await new Promise(res => { recNode._stopped = res; recNode.port.postMessage('stop'); setTimeout(res, 1500); });
+    recOn = false;
+    const tracks = history.filter(h => h.rec).sort((a, b) => a.at - b.at);
+    const out = await api.djRecStop({ tracks, mp3: set.recMp3, title: `Showtrove set ${new Date().toLocaleDateString()}` });
+    emit('rec', { on: false, out, tracks });
+    return out;
+  }
+  const recElapsed = () => recOn ? (performance.now() - recStart) / 1000 : 0;
+
+  let followT = 0, histT = 0;
+  function start() { clearInterval(followT); followT = setInterval(() => decks.forEach(d => d.follow()), 50); clearInterval(histT); histT = setInterval(trackHistory, 500); }
+  function stop() { clearInterval(followT); clearInterval(histT); if (recOn) recStopFn(); fx.on = false; fxTear(); decks.forEach(d => d.playing && d.pause()); }
   return {
     init, decks, master, setMaster, setXf, get xf() { return xfPos; }, mixer, setMixer, masterLevel, set, setSetting, DEF, outputs, route, phonesState,
-    on: f => { listeners.add(f); return () => listeners.delete(f); }, grids, saveGrid, start, stop, get ctx() { return ctx; }, get recTap() { return recTap; }, detectBeat
+    on: f => { listeners.add(f); return () => listeners.delete(f); }, grids, saveGrid, start, fx, FXTYPES, setFx, recStart: recStartFn, recStop: recStopFn, get recording() { return recOn; }, recElapsed, history, stop, get ctx() { return ctx; }, get recTap() { return recTap; }, detectBeat
   };
 })();
 window.DJE = DJE;

@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain, dialog, protocol, shell, net, screen, globalShortcut } = require('electron');
 const path = require('path');
+const { execFile } = require('child_process');
 const fs = require('fs');
 const { Readable } = require('stream');
 
@@ -319,6 +320,49 @@ ipcMain.handle('save-progress', (_e, { file, pos, dur }) => {
   store.save();
 });
 ipcMain.handle('watch-log', () => store.data.watchLog || { since: Date.now(), days: {} });
+// DJ set recording: 16-bit WAV streamed to disk as it plays, then (optionally) an MP3 copy and the tracklist
+let rec = null;
+ipcMain.handle('djrec-start', async (_e, { rate = 48000 } = {}) => {
+  const dir = path.join(app.getPath('music'), 'Showtrove Sets');
+  await fs.promises.mkdir(dir, { recursive: true });
+  const d = new Date(), stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}`;
+  const base = path.join(dir, `Showtrove set ${stamp}`);
+  const fd = await fs.promises.open(base + '.wav', 'w');
+  await fd.write(Buffer.alloc(44));   // header written at the end, when the length is known
+  rec = { fd, base, rate, bytes: 0, q: Promise.resolve() };
+  return { file: base + '.wav' };
+});
+ipcMain.on('djrec-chunk', (_e, buf) => {
+  if (!rec) return;
+  const b = Buffer.from(buf); const r = rec;
+  r.q = r.q.then(() => r.fd.write(b)).then(() => { r.bytes += b.length; }).catch(() => {});
+});
+ipcMain.handle('djrec-stop', async (_e, { tracks = [], mp3 = true, title = 'Showtrove set' } = {}) => {
+  if (!rec) return null;
+  const r = rec; rec = null;
+  await r.q;
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0); h.writeUInt32LE(36 + r.bytes, 4); h.write('WAVE', 8); h.write('fmt ', 12); h.writeUInt32LE(16, 16);
+  h.writeUInt16LE(1, 20); h.writeUInt16LE(2, 22); h.writeUInt32LE(r.rate, 24); h.writeUInt32LE(r.rate * 4, 28); h.writeUInt16LE(4, 32); h.writeUInt16LE(16, 34);
+  h.write('data', 36); h.writeUInt32LE(r.bytes, 40);
+  await r.fd.write(h, 0, 44, 0); await r.fd.close();
+  const name = path.basename(r.base);
+  const t2 = s => { s = Math.max(0, Math.round(s)); const hh = Math.floor(s / 3600), mm = Math.floor(s / 60) % 60, ss = s % 60; return (hh ? hh + ':' + String(mm).padStart(2, '0') : String(mm).padStart(2, '0')) + ':' + String(ss).padStart(2, '0'); };
+  const q = s => String(s || '').replace(/"/g, "'");
+  const txt = [`${title} — ${new Date().toLocaleString()}`, '', ...tracks.map((t, i) => `${String(i + 1).padStart(2, '0')}. ${t2(t.at)}  ${t.artist ? t.artist + ' - ' : ''}${t.title}${t.bpm ? `  (${t.bpm.toFixed(1)} BPM${t.key ? ', ' + t.key : ''})` : ''}`)].join('\r\n');
+  const cueT = s => { const f = Math.round(s * 75); return `${String(Math.floor(f / 4500)).padStart(2, '0')}:${String(Math.floor(f / 75) % 60).padStart(2, '0')}:${String(f % 75).padStart(2, '0')}`; };
+  const cue = [`PERFORMER "Showtrove DJ"`, `TITLE "${q(title)}"`, `FILE "${name}.wav" WAVE`, ...tracks.flatMap((t, i) => [`  TRACK ${String(i + 1).padStart(2, '0')} AUDIO`, `    TITLE "${q(t.title)}"`, `    PERFORMER "${q(t.artist)}"`, `    INDEX 01 ${cueT(t.at)}`])].join('\r\n');
+  await fs.promises.writeFile(r.base + ' tracklist.txt', txt);
+  await fs.promises.writeFile(r.base + '.cue', cue);
+  let mp3File = null;
+  if (mp3 && tx.ffmpegPath && r.bytes > 0) {
+    mp3File = r.base + '.mp3';
+    await new Promise(res => execFile(tx.ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-y', '-i', r.base + '.wav', '-c:a', 'libmp3lame', '-b:a', '320k', '-metadata', `title=${title}`, mp3File], { windowsHide: true, timeout: 600000 }, e => { if (e) mp3File = null; res(); }));
+  }
+  return { wav: r.base + '.wav', mp3: mp3File, txt: r.base + ' tracklist.txt', seconds: r.bytes / 4 / r.rate };
+});
+ipcMain.handle('show-in-folder', (_e, f) => { try { shell.showItemInFolder(f); } catch { /* ignore */ } });
+
 // Save a picture the app made (the Stats card) where the user chooses
 ipcMain.handle('save-image', async (_e, dataUrl, name) => {
   const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('pictures'), name || 'Showtrove.png'), filters: [{ name: 'PNG image', extensions: ['png'] }] });
