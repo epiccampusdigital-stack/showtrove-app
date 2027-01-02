@@ -754,6 +754,7 @@ document.addEventListener('click', e => {
 
 /* ================= Navigation ================= */
 function go(view) {
+  if (view === 'dj') { DJC.open(); return; }
   if (view !== 'movies' && S.hiddenUnlocked) { S.hiddenUnlocked = false; S.lib.movies.hidden = false; } // leaving Movies locks Hidden again
   if (view === 'flagged') { S.lib.movies.flag = 'all'; S.lib.tv.flag = 'all'; view = S.items.some(i => i.type === 'movie' && i.flag) ? 'movies' : 'tv'; }
   if (view === 'new') { S.lib.movies.sort = 'added'; S.lib.movies.year = 'all'; view = 'movies'; }

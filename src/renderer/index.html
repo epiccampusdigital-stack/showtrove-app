@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Showtrove</title>
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="djc/djc.css">
 </head>
 <body>
   <header class="topbar" id="topbar">
@@ -21,6 +22,7 @@
       <button role="tab" data-view="tv">TV shows</button>
       <button role="tab" data-view="music">Music</button>
       <button role="tab" data-view="books">Books</button>
+      <button role="tab" data-view="dj">DJ</button>
       <button role="tab" data-view="discover">Discover</button>
     </nav>
     <button class="view-menu" id="viewMenu" hidden aria-haspopup="menu"><span id="viewMenuLabel">Home</span><svg class="ic"><use href="#i-down"/></svg></button>
@@ -126,6 +128,8 @@
   <script src="devdelay.js"></script>
   <script src="subsync.js"></script>
   <script src="player.js"></script>
+  <script src="djc/engine.js"></script>
+  <script src="djc/ui.js"></script>
   <script src="together.js"></script>
   <script src="stats.js"></script>
   <script src="app.js"></script>

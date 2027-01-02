@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const on = (ch) => (fn) => { const h = (_e, d) => fn(d); ipcRenderer.on(ch, h); return () => ipcRenderer.removeListener(ch, h); };
 
@@ -84,6 +84,7 @@ contextBridge.exposeInMainWorld('api', {
   sttState: () => ipcRenderer.invoke('stt-state'),
   sttModel: (q) => ipcRenderer.invoke('stt-model', q),
   sttStart: (o) => ipcRenderer.invoke('stt-start', o),
+  pathOf: (file) => { try { return webUtils.getPathForFile(file); } catch { return null; } },
   watchLog: () => ipcRenderer.invoke('watch-log'),
   saveImage: (d, n) => ipcRenderer.invoke('save-image', d, n),
   lyrics: (song) => ipcRenderer.invoke('lyrics', song),
