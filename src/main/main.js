@@ -592,7 +592,6 @@ ipcMain.handle('browse-exe', async () => {
   return r.canceled ? null : r.filePaths[0];
 });
 ipcMain.handle('open-external', (_e, url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); });
-ipcMain.handle('show-in-folder', (_e, file) => shell.showItemInFolder(file));
 ipcMain.handle('toggle-fullscreen', () => { win.setFullScreen(!win.isFullScreen()); return win.isFullScreen(); });
 ipcMain.handle('set-fullscreen', (_e, v) => { win.setFullScreen(!!v); });
 
