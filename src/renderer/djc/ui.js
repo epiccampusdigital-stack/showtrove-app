@@ -86,7 +86,7 @@ const DJC = (() => {
         <span style="flex:1"></span>
         <button class="dj-rec" data-a="rec" title="Record your set (WAV + MP3 + tracklist)"><i></i><span>REC</span><b class="num"></b></button>
         <span class="dj-clock num"></span>
-        <button class="dj-tb" data-a="keys">Keys</button><button class="dj-tb" data-a="settings">Settings</button><button class="dj-tb dj-x" data-a="close" aria-label="Close DJ">${icon('x')}</button>
+        <button class="dj-tb dj-acad" data-a="academy">Academy</button><button class="dj-tb" data-a="keys">Keys</button><button class="dj-tb" data-a="settings">Settings</button><button class="dj-tb dj-x" data-a="close" aria-label="Close DJ">${icon('x')}</button>
       </header>
       <section class="dj-waves"><canvas class="w0"></canvas><canvas class="w1"></canvas><i class="dj-ph"></i></section>
       <section class="dj-main">${deckHtml(0)}${mixerHtml()}${deckHtml(1)}</section>
@@ -108,7 +108,7 @@ const DJC = (() => {
     try { await E.init(); } catch (e) { toast('The DJ engine couldn\'t start: ' + e.message); }
     E.start();
     off = E.on(onEvent);
-    bind(); fillOutputs(); buildList(); paintAll();
+    bind(); fillOutputs(); buildList(); paintAll(); window.DJA?.attach(L);
     E.setXf(E.xf); ['master', 'phonesMix', 'phonesLevel'].forEach(k => E.setMixer(k, E.mixer[k]));
     raf = requestAnimationFrame(frame);
     L.focus();
@@ -117,7 +117,7 @@ const DJC = (() => {
   function close() {
     if (!L) return;
     if (D.some(d => d.playing) && !confirm('Music is still playing on the decks. Stop it and close DJ?')) return;
-    E.stop(); off?.(); cancelAnimationFrame(raf); L.remove(); L = null; document.body.classList.remove('dj-open');
+    E.stop(); off?.(); window.DJA?.detach(); document.querySelector('.dja')?.remove(); cancelAnimationFrame(raf); L.remove(); L = null; document.body.classList.remove('dj-open');
     removeEventListener('keydown', keys, true); removeEventListener('keyup', keysUp, true);
   }
   function onEvent(ev, d) {
@@ -407,7 +407,7 @@ const DJC = (() => {
     $('#djXf').addEventListener('dblclick', e => { e.target.value = 0.5; E.setXf(0.5); });
     $$('[data-out]').forEach(s => s.addEventListener('change', () => E.setSetting(s.dataset.out, s.value)));
     try { navigator.mediaDevices.addEventListener('devicechange', fillOutputs); } catch { /* ignore */ }
-    $('.dj-top').addEventListener('click', e => { const a = e.target.closest('[data-a]')?.dataset.a; if (a === 'rec') toggleRec(); if (a === 'close') close(); if (a === 'keys') keysHelp(); if (a === 'settings') settings(); });
+    $('.dj-top').addEventListener('click', e => { const a = e.target.closest('[data-a]')?.dataset.a; if (a === 'rec') toggleRec(); if (a === 'close') close(); if (a === 'keys') keysHelp(); if (a === 'academy') DJA.open(); if (a === 'settings') settings(); });
     // browser
     $('.dj-search').addEventListener('input', e => { q = e.target.value; buildList(); });
     $('.dj-seg').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (!b) return; filt = b.dataset.f; $$('.dj-seg button').forEach(x => x.classList.toggle('on', x === b)); buildList(); });
@@ -452,6 +452,7 @@ const DJC = (() => {
   ];
   function keys(e) {
     if (!L || e.target.closest?.('input.dj-search, select, .djs-panel input') || e.ctrlKey && e.key !== 'f' || e.altKey) return;
+    if (window.DJA?.onKey(e)) { e.preventDefault(); e.stopPropagation(); return; }
     const k = e.key.toLowerCase(), A_ = D[0], B_ = D[1];
     const map = {
       z: () => A_.toggle(), m: () => B_.toggle(), c: () => deckAction(A_, 'sync'), b: () => deckAction(B_, 'sync'),
@@ -460,7 +461,7 @@ const DJC = (() => {
       '[': () => deckAction(A_, 'chcue'), ']': () => deckAction(B_, 'chcue'),
       arrowleft: () => { const v = e.shiftKey ? 0 : Math.max(0, E.xf - 0.05); $('#djXf').value = v; E.setXf(v); },
       arrowright: () => { const v = e.shiftKey ? 1 : Math.min(1, E.xf + 0.05); $('#djXf').value = v; E.setXf(v); },
-      escape: () => { if ($('.djs-panel', document) || $('.djk', document)) { $('.djs-panel', document)?.remove(); $('.djk', document)?.remove(); } else close(); },
+      escape: () => { const pop = document.querySelector('.djs-panel, .djk, .dja'); if (pop) pop.remove(); else close(); },
     };
     if (e.ctrlKey && k === 'f') { e.preventDefault(); $('.dj-search').focus(); return; }
     if (e.repeat && !['q', 'w', 'o', 'p', 'arrowleft', 'arrowright'].includes(k)) { e.preventDefault(); return; }
@@ -508,6 +509,7 @@ const DJC = (() => {
       ['resonance', 'Filter resonance', 'sel', [[0.9, 'Soft'], [1.4, 'Medium'], [3, 'Sharp'], [6, 'Screaming']]],
       ['autoGain', 'Auto gain', 'bool', null, 'Sets each track\'s trim so loud and quiet masters come out at the same level'],
       ['limiter', 'Master limiter', 'bool', null, 'Stops the mix from clipping when both decks are loud'],
+      ['coach', 'Live coach', 'bool', null, 'Tips while you mix: tempo and beat drift, bass clashes, when to start the next track'],
       ['split', 'Split headphones', 'bool', null, 'One pair of headphones: left ear the mix, right ear the cue. Use this if you only have one output'],
     ]],
     ['Display and library', [
