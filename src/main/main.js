@@ -320,6 +320,18 @@ ipcMain.handle('save-progress', (_e, { file, pos, dur }) => {
   store.save();
 });
 ipcMain.handle('watch-log', () => store.data.watchLog || { since: Date.now(), days: {} });
+// DJ library: look through drives and folders, or pick single songs
+const djbrowse = require('./djbrowse');
+ipcMain.handle('dj-places', async () => [
+  ...['music', 'downloads', 'desktop'].map(k => { try { return { name: k[0].toUpperCase() + k.slice(1), path: app.getPath(k) }; } catch { return null; } }).filter(Boolean),
+  ...await djbrowse.drives()
+]);
+ipcMain.handle('dj-browse', async (_e, dir) => { try { return await djbrowse.list(String(dir)); } catch (e) { return { dirs: [], files: [], more: 0, error: e.code === 'EPERM' || e.code === 'EACCES' ? 'Windows does not allow opening this folder.' : 'This folder could not be opened.' }; } });
+ipcMain.handle('dj-open-songs', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Open songs', defaultPath: app.getPath('music'), filters: [{ name: 'Audio', extensions: ['mp3', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wav', 'weba'] }], properties: ['openFile', 'multiSelections'] });
+  return r.canceled ? [] : djbrowse.songs(r.filePaths);
+});
+
 // DJ set recording: 16-bit WAV streamed to disk as it plays, then (optionally) an MP3 copy and the tracklist
 let rec = null;
 ipcMain.handle('djrec-start', async (_e, { rate = 48000 } = {}) => {

@@ -80,6 +80,7 @@ const DJC = (() => {
   function layout() {
     return `<div class="dj" id="djLayer" tabindex="-1">
       <header class="dj-top">
+        <button class="dj-tb dj-home" data-a="home" title="Leave DJ and go to the Home screen">← Home</button>
         <b class="dj-brand">showtrove <em>DJ</em></b>
         <label class="dj-out">${icon('vol')}<select data-out="masterOut" aria-label="Speakers output"></select></label>
         <label class="dj-out">${icon('headphones')}<select data-out="phonesOut" aria-label="Headphones output"></select></label>
@@ -92,11 +93,15 @@ const DJC = (() => {
       <section class="dj-waves"><canvas class="w0"></canvas><canvas class="w1"></canvas><i class="dj-ph"></i></section>
       <section class="dj-main">${deckHtml(0)}${mixerHtml()}${deckHtml(1)}</section>
       <section class="dj-browser">
-        <div class="dj-btools"><input class="dj-search" placeholder="Search songs, artists…" aria-label="Search"><div class="dj-seg">
-          <button data-f="all" class="on">All</button><button data-f="m0">Fits A</button><button data-f="m1">Fits B</button><button data-f="recent">Recent</button><button data-f="hist">History</button></div>
-          <span class="dj-count"></span><button class="dj-tb" data-a="addfolder">${icon('folder')}Add music folder</button></div>
-        <div class="dj-head"><span></span><button data-s="title">Title</button><button data-s="artist">Artist</button><button data-s="bpm">BPM</button><button data-s="key">Key</button><button data-s="energy">Energy</button><button data-s="dur">Time</button><span>Load</span></div>
-        <div class="dj-list" role="list"></div>
+        <nav class="dj-tree" aria-label="Music library"></nav>
+        <div class="dj-lib">
+          <div class="dj-btools"><input class="dj-search" placeholder="Search this list…" aria-label="Search">
+            <span class="dj-count"></span>
+            <button class="dj-tb" data-a="opensongs">Open songs</button><button class="dj-tb" data-a="addfolder">${icon('folder')}Add music folder</button>
+            <button class="dj-tb" data-a="refresh" title="Read the music folders again">Refresh</button><button class="dj-tb" data-a="biglib" title="Give the song list more room">Big list</button></div>
+          <div class="dj-head"><span></span><button data-s="title">Title</button><button data-s="artist">Artist</button><button data-s="bpm">BPM</button><button data-s="key">Key</button><button data-s="energy">Energy</button><button data-s="dur">Time</button><span>Load</span></div>
+          <div class="dj-list" role="listbox" aria-label="Songs"></div>
+        </div>
       </section>
     </div>`;
   }
@@ -110,6 +115,9 @@ const DJC = (() => {
     E.start();
     off = E.on(onEvent);
     bind(); fillOutputs(); buildList(); paintAll(); window.DJA?.attach(L);
+    buildTree();
+    if (!places) api.djPlaces().then(p => { places = p; if (L) buildTree(); });
+    if (filt.startsWith('disk:')) readDisk(filt.slice(5));
     if (!A.loaded) loadAudio();   // the library is otherwise only read when the Music tab is opened
     E.setXf(E.xf); ['master', 'phonesMix', 'phonesLevel'].forEach(k => E.setMixer(k, E.mixer[k]));
     raf = requestAnimationFrame(frame);
@@ -118,9 +126,10 @@ const DJC = (() => {
   }
   function close() {
     if (!L) return;
-    if (D.some(d => d.playing) && !confirm('Music is still playing on the decks. Stop it and close DJ?')) return;
+    if (D.some(d => d.playing) && !confirm('Music is still playing on the decks. Stop it and leave DJ?')) return false;
     E.stop(); off?.(); window.DJA?.detach(); document.querySelector('.dja')?.remove(); cancelAnimationFrame(raf); L.remove(); L = null; document.body.classList.remove('dj-open');
     removeEventListener('keydown', keys, true); removeEventListener('keyup', keysUp, true);
+    return true;
   }
   function onEvent(ev, d) {
     if (!L) return;
@@ -129,12 +138,13 @@ const DJC = (() => {
     else if (['state', 'tempo', 'cue', 'loop', 'mix', 'seek'].includes(ev)) D.forEach(paintDeck);
     else if (ev === 'route') paintPhones();
     else if (ev === 'history' && filt === 'hist') buildList();
+    if (ev === 'loaded') buildList();
     else if (ev === 'end' && S.playMode === 'continue') { /* next track on the same deck */ const i = list.findIndex(t => t.path === d.track?.path); if (i >= 0 && list[i + 1]) d.load(list[i + 1]).then(ok => ok && d.play()); }
   }
 
   /* ---------- painting ---------- */
   function paintAll() { D.forEach(paintDeck); paintPhones(); }
-  function libraryChanged() { if (L) buildList(); }
+  function libraryChanged() { if (L) { buildTree(); buildList(); } }
   function paintDeck(d) {
     const el = $(`.dj-deck[data-d="${d.i}"]`); if (!el) return;
     const t = d.track;
@@ -255,37 +265,111 @@ const DJC = (() => {
   }
 
   /* ---------- browser ---------- */
-  function tracks() {
-    const facts = typeof window.DJ?.facts === 'function' ? window.DJ.facts() : null;
-    const an = A.analysis || {}, gr = E.grids();
-    return (A.tracks || []).filter(t => t.kind !== 'books').map(t => {
-      const a = an[t.path] || {}; const f = facts?.get?.(t.path);
-      return { path: t.path, title: t.title || t.path.split(/[\\/]/).pop(), artist: t.artist || '', album: t.album || '', dur: t.duration || a.dur || 0, bpm: gr[t.path]?.bpm || a.bpm || 0, key: a.camelot || '', keyName: a.key || '', energy: f?.energy || null, cover: t.cover || null, added: t.addedAt || 0 };
-    });
+  /* view: 'all' | 'm0' | 'm1' | 'recent' | 'hist' | 'opened' | 'lib:<folder>' (added to the library) | 'disk:<folder>' (anywhere on the computer) */
+  let sel = 0, places = null, opened = [], disk = {}, openNodes = new Set(['mine', 'pc']);
+  function trackOf(t) {
+    const an = A.analysis || {}, gr = E.grids(), a = an[t.path] || {};
+    const f = typeof window.DJ?.facts === 'function' ? window.DJ.facts()?.get?.(t.path) : null;
+    return { path: t.path, title: t.title || t.path.split(/[\\/]/).pop(), artist: t.artist || '', album: t.album || '', dur: t.duration || a.dur || 0, bpm: gr[t.path]?.bpm || a.bpm || 0, key: a.camelot || '', keyName: a.key || '', energy: f?.energy || null, cover: t.cover || null, added: t.addedAt || 0 };
+  }
+  const tracks = () => (A.tracks || []).filter(t => t.kind !== 'books').map(trackOf);
+  const inside = (p, dir) => p.startsWith(dir.replace(/[\\/]$/, '') + (dir.includes('\\') ? '\\' : '/'));
+  const leaf = p => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
+  // songs from anywhere on the computer borrow the library's details when the library knows them
+  function fromDisk(files) { const known = new Map((A.tracks || []).map(t => [t.path, t])); return files.map(f => trackOf(known.get(f.path) || f)); }
+  async function readDisk(dir) {
+    if (disk[dir]) return;
+    disk[dir] = { loading: true, dirs: [], files: [] };
+    disk[dir] = await api.djBrowse(dir);
+    if (L) { buildTree(); buildList(); }
+  }
+  function buildTree() {
+    const row = (view, label, depth, node, n) => `<div class="dj-node${view === filt ? ' on' : ''}" style="--d:${depth}">
+        ${node ? `<button class="dj-tw" data-tw="${esc(node)}" aria-label="${openNodes.has(node) ? 'Close' : 'Open'} ${esc(label)}">${openNodes.has(node) ? '▾' : '▸'}</button>` : '<span class="dj-tw"></span>'}
+        <button class="dj-nl" ${view ? `data-view="${esc(view)}"` : `data-tw="${esc(node)}"`} title="${esc(label)}">${esc(label)}</button>${n != null ? `<small class="num">${n}</small>` : ''}</div>`;
+    const mine = (A.tracks || []).filter(t => t.kind !== 'books');
+    let html = row('all', 'All songs', 0, null, mine.length) + row('m0', 'Fits deck A', 0) + row('m1', 'Fits deck B', 0) + row('recent', 'Recently added', 0) + row('hist', 'Played history', 0) + (opened.length ? row('opened', 'Opened songs', 0, null, opened.length) : '');
+    // the folders you added, with their sub-folders
+    html += row(null, 'My music folders', 0, 'mine');
+    if (openNodes.has('mine')) {
+      const walk = (dir, label, depth) => {
+        const under = mine.filter(t => inside(t.path, dir)), subs = new Map();
+        const cut = dir.replace(/[\\/]$/, '').length + 1, sep = dir.includes('\\') ? '\\' : '/';
+        under.forEach(t => { const rest = t.path.slice(cut).split(/[\\/]/); if (rest.length > 1) subs.set(rest[0], dir.replace(/[\\/]$/, '') + sep + rest[0]); });
+        const id = 'L' + dir;
+        html += row('lib:' + dir, label, depth, subs.size ? id : null, under.length);
+        if (openNodes.has(id)) [...subs].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true })).forEach(([name, p]) => walk(p, name, depth + 1));
+      };
+      (A.folders || []).filter(f => f.kind !== 'books').forEach(f => walk(f.path, leaf(f.path), 1));
+    }
+    // drives and folders on this computer, read only when opened
+    html += row(null, 'This computer', 0, 'pc');
+    if (openNodes.has('pc')) {
+      const walk = (p, label, depth) => {
+        const id = 'D' + p, known = disk[p];
+        html += row('disk:' + p, label, depth, !known || known.loading || known.dirs.length ? id : null);
+        if (openNodes.has(id)) (known?.dirs || []).forEach(d => walk(d.path, d.name, depth + 1));
+      };
+      (places || []).forEach(p => walk(p.path, p.name, 1));
+    }
+    const tree = $('.dj-tree'), y = tree.scrollTop;
+    tree.innerHTML = html; tree.scrollTop = y;
+  }
+  function show(view) {
+    filt = view; sel = 0; q = ''; $('.dj-search').value = '';
+    if (view.startsWith('disk:')) readDisk(view.slice(5));
+    buildTree(); buildList(); $('.dj-list').scrollTop = 0;
+  }
+  function twist(node) {
+    if (openNodes.has(node)) openNodes.delete(node);
+    else { openNodes.add(node); if (node.startsWith('D')) readDisk(node.slice(1)); }
+    buildTree();
   }
   function buildList() {
-    let all = tracks();
-    const qq = q.trim().toLowerCase();
-    if (qq) all = all.filter(t => (t.title + ' ' + t.artist + ' ' + t.album).toLowerCase().includes(qq));
-    if (filt === 'm0' || filt === 'm1') {
-      const d = D[+filt[1]].track; if (d) all = all.filter(t => t.bpm && Math.min(Math.abs(t.bpm - d.bpm), Math.abs(t.bpm * 2 - d.bpm), Math.abs(t.bpm / 2 - d.bpm)) / d.bpm < 0.06 && keyOk(t.key, d.key) !== false);
+    let all, note = '', empty = 'Nothing matches.';
+    const ref = D.find(d => d.playing)?.track || D[0].track || D[1].track;
+    if (filt.startsWith('disk:')) {
+      const k = disk[filt.slice(5)];
+      all = fromDisk(k?.files || []);
+      empty = !k || k.loading ? 'Reading this folder…' : k.error || 'No songs in this folder. Open a sub-folder on the left.';
+      if (k?.more) note = ` · ${k.more} more not shown`;
+    } else if (filt === 'opened') all = fromDisk(opened);
+    else {
+      all = tracks();
+      if (!A.loaded) empty = 'Reading your music library…';
+      else if (!A.tracks?.length) empty = 'No music yet. Press “Add music folder”, “Open songs”, or pick a drive under “This computer”.';
     }
-    if (filt === 'hist') { let h = []; try { h = JSON.parse(localStorage.getItem('st-djc-history') || '[]'); } catch { /* ignore */ } const order = [...new Set(h.map(x => x.path).reverse())]; const byP = new Map(all.map(t => [t.path, t])); all = order.map(p => byP.get(p)).filter(Boolean); list = all; }
+    if (filt.startsWith('lib:')) all = all.filter(t => inside(t.path, filt.slice(4)));
+    if (filt === 'm0' || filt === 'm1') {
+      const d = D[+filt[1]].track;
+      if (d) all = all.filter(t => t.bpm && Math.min(Math.abs(t.bpm - d.bpm), Math.abs(t.bpm * 2 - d.bpm), Math.abs(t.bpm / 2 - d.bpm)) / d.bpm < 0.06 && keyOk(t.key, d.key) !== false);
+      else { all = []; empty = `Load a song on deck ${'AB'[+filt[1]]} first, then this shows what mixes well with it.`; }
+    }
+    if (filt === 'hist') { let h = []; try { h = JSON.parse(localStorage.getItem('st-djc-history') || '[]'); } catch { /* ignore */ } const byP = new Map(all.map(t => [t.path, t])); all = [...new Set(h.map(x => x.path).reverse())].map(p => byP.get(p)).filter(Boolean); empty = 'Nothing played yet.'; }
     else if (filt === 'recent') all = all.sort((a, b) => b.added - a.added).slice(0, 200);
-    else all.sort((a, b) => { const x = a[sortK], y = b[sortK]; return (typeof x === 'number' ? x - y : String(x).localeCompare(String(y))) * sortDir; });
-    list = all;
-    const shown = all.slice(0, 400), ref = D.find(d => d.playing)?.track || D[0].track || D[1].track;
-    $('.dj-count').textContent = `${all.length} song${all.length === 1 ? '' : 's'}${all.length > 400 ? ' · showing 400, search to narrow' : ''}`;
-    $('.dj-list').innerHTML = shown.length ? shown.map((t, i) => {
+    else all.sort((a, b) => { const x = a[sortK], y = b[sortK]; return (typeof x === 'number' ? x - y : String(x ?? '').localeCompare(String(y ?? ''), undefined, { numeric: true })) * sortDir; });
+    const qq = q.trim().toLowerCase();
+    if (qq) { all = all.filter(t => (t.title + ' ' + t.artist + ' ' + t.album).toLowerCase().includes(qq)); empty = 'Nothing matches.'; }
+    list = all.slice(0, 500);
+    sel = Math.max(0, Math.min(sel, list.length - 1));
+    $('.dj-count').textContent = `${all.length} song${all.length === 1 ? '' : 's'}${all.length > 500 ? ' · showing 500' : ''}${note}`;
+    $('.dj-list').innerHTML = list.length ? list.map((t, i) => {
       const ok = ref ? keyOk(t.key, ref.key) : null;
-      return `<div class="dj-row" role="listitem" draggable="true" data-i="${i}">
-        <span class="dj-rart">${t.cover ? `<img src="${img(t.cover)}" alt="" loading="lazy">` : ''}</span>
+      const on = D.map(d => d.track?.path === t.path ? d.id : '').join('');
+      return `<div class="dj-row${i === sel ? ' sel' : ''}" role="option" aria-selected="${i === sel}" draggable="true" data-i="${i}" title="${esc(t.path)}">
+        <span class="dj-rart">${t.cover ? `<img src="${img(t.cover)}" alt="" loading="lazy">` : ''}${on ? `<em>${on}</em>` : ''}</span>
         <b>${esc(t.title)}</b><span>${esc(t.artist)}</span><span class="num">${t.bpm ? t.bpm.toFixed(1) : '…'}</span>
         <span class="dj-rkey" data-ok="${ok}">${esc(S.keyNotation === 'musical' ? t.keyName : t.key) || '…'}</span>
-        <span class="dj-en">${t.energy ? `<i style="--e:${t.energy}"></i>` : ''}</span><span class="num">${fmt(t.dur)}</span>
-        <span class="dj-ld"><button data-load="0">A</button><button data-load="1">B</button></span></div>`;
-    }).join('') : `<p class="dj-empty">${!A.loaded ? 'Reading your music library…' : A.tracks?.length ? 'Nothing matches.' : 'No music yet. Press “Add music folder” and pick the folder or drive your songs are on.'}</p>`;
+        <span class="dj-en">${t.energy ? `<i style="--e:${t.energy}"></i>` : ''}</span><span class="num">${t.dur ? fmt(t.dur) : '…'}</span>
+        <span class="dj-ld"><button data-load="0" title="Load on deck A">A</button><button data-load="1" title="Load on deck B">B</button></span></div>`;
+    }).join('') : `<p class="dj-empty">${esc(empty)}</p>`;
   }
+  function select(i, scroll) {
+    if (!list.length) return;
+    sel = Math.max(0, Math.min(list.length - 1, i));
+    $$('.dj-row').forEach(r => { const on = +r.dataset.i === sel; r.classList.toggle('sel', on); r.setAttribute('aria-selected', on); if (on && scroll) r.scrollIntoView({ block: 'nearest' }); });
+  }
+  const freeDeck = () => D.find(x => !x.playing && !x.track) || D.find(x => !x.playing) || D[0];
 
   /* ---------- controls ---------- */
   function setKnob(el, v) { if (!el) return; const min = +el.dataset.min, max = +el.dataset.max; el.dataset.v = v; $('.dj-kn', el).style.setProperty('--r', ((v - min) / (max - min) * 270 - 135) + 'deg'); }
@@ -410,19 +494,33 @@ const DJC = (() => {
     $('#djXf').addEventListener('dblclick', e => { e.target.value = 0.5; E.setXf(0.5); });
     $$('[data-out]').forEach(s => s.addEventListener('change', () => E.setSetting(s.dataset.out, s.value)));
     try { navigator.mediaDevices.addEventListener('devicechange', fillOutputs); } catch { /* ignore */ }
-    $('.dj-top').addEventListener('click', e => { const a = e.target.closest('[data-a]')?.dataset.a; if (a === 'rec') toggleRec(); if (a === 'close') close(); if (a === 'keys') keysHelp(); if (a === 'academy') DJA.open(); if (a === 'settings') settings(); });
+    $('.dj-top').addEventListener('click', e => { const a = e.target.closest('[data-a]')?.dataset.a; if (a === 'rec') toggleRec(); if (a === 'close') close(); if (a === 'home' && close()) go('home'); if (a === 'keys') keysHelp(); if (a === 'academy') DJA.open(); if (a === 'settings') settings(); });
     // browser
     $('.dj-search').addEventListener('input', e => { q = e.target.value; buildList(); });
-    $('.dj-seg').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (!b) return; filt = b.dataset.f; $$('.dj-seg button').forEach(x => x.classList.toggle('on', x === b)); buildList(); });
+    $('.dj-tree').addEventListener('click', e => { const v = e.target.closest('[data-view]'), t = e.target.closest('[data-tw]'); if (v) show(v.dataset.view); else if (t) twist(t.dataset.tw); });
     $('.dj-head').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b) return; if (sortK === b.dataset.s) sortDir *= -1; else { sortK = b.dataset.s; sortDir = 1; } buildList(); });
     const lst = $('.dj-list');
-    lst.addEventListener('click', e => { const b = e.target.closest('[data-load]'); if (!b) return; load(D[+b.dataset.load], list[+b.closest('.dj-row').dataset.i]); });
-    lst.addEventListener('dblclick', e => { const r = e.target.closest('.dj-row'); if (!r) return; const d = D.find(x => !x.playing && !x.track) || D.find(x => !x.playing) || D[0]; load(d, list[+r.dataset.i]); });
+    lst.addEventListener('click', e => {
+      const r = e.target.closest('.dj-row'); if (!r) return;
+      select(+r.dataset.i);
+      const b = e.target.closest('[data-load]'); if (b) load(D[+b.dataset.load], list[sel]);
+    });
+    lst.addEventListener('dblclick', e => { const r = e.target.closest('.dj-row'); if (r && !e.target.closest('[data-load]')) load(freeDeck(), list[+r.dataset.i]); });
     lst.addEventListener('dragstart', e => { const r = e.target.closest('.dj-row'); if (r) e.dataTransfer.setData('text/st-track', r.dataset.i); });
     L.querySelector('[data-a="addfolder"]').onclick = async () => {
       const count = () => (A.tracks || []).filter(t => t.kind !== 'books').length, before = (A.folders || []).length;
       try { const st = await api.addAudioFolder('music'); if (!st) return; setAudio(st); if ((A.folders || []).length > before) toast(`Folder added. ${count()} songs in your library.`); } catch (e) { toast(String(e.message || e)); }
     };
+    L.querySelector('[data-a="opensongs"]').onclick = async () => {
+      try { const got = await api.djOpenSongs(); if (!got.length) return; opened = [...got, ...opened.filter(o => !got.some(g => g.path === o.path))]; show('opened'); } catch (e) { toast(String(e.message || e)); }
+    };
+    L.querySelector('[data-a="refresh"]').onclick = async () => {
+      disk = {}; openNodes = new Set([...openNodes].filter(n => !n.startsWith('D')));
+      try { toast('Reading your music folders again…'); setAudio(await api.rescanAudio()); if (filt.startsWith('disk:')) readDisk(filt.slice(5)); toast('Music library updated.'); } catch (e) { toast(String(e.message || e)); }
+    };
+    const big = on => { L.classList.toggle('biglib', on); $('[data-a="biglib"]').classList.toggle('on', on); };
+    $('[data-a="biglib"]').onclick = () => { const on = !L.classList.contains('biglib'); localStorage.setItem('st-djc-biglib', on ? '1' : ''); big(on); };
+    big(!!localStorage.getItem('st-djc-biglib'));
     addEventListener('keydown', keys, true); addEventListener('keyup', keysUp, true);
   }
   async function toggleRec() {
@@ -447,7 +545,7 @@ const DJC = (() => {
     document.body.append(el);
     el.onclick = e => { if (e.target.closest('[data-open]')) api.showInFolder(out.mp3 || out.wav); if (e.target === el || e.target.closest('[data-x]')) el.remove(); };
   }
-  async function load(d, t) { if (!t) return; const ok = await d.load(t); if (ok) { buildList(); if (D[1 - d.i].playing && S.autoSync !== false) { /* leave it to the DJ */ } } }
+  async function load(d, t) { if (!t) return; const ok = await d.load(t); if (ok) buildList(); }
 
   /* ---------- keyboard: laptop-friendly ---------- */
   const KEYS = [
@@ -457,8 +555,14 @@ const DJC = (() => {
     ['↑ ↓', 'Move through the song list · Enter loads to the free deck'], ['Ctrl+F', 'Search songs'], ['Esc', 'Close a panel / leave DJ'],
   ];
   function keys(e) {
-    if (!L || e.target.closest?.('input.dj-search, select, .djs-panel input') || e.ctrlKey && e.key !== 'f' || e.altKey) return;
+    if (!L || e.target.closest?.('input.dj-search, select, .djs-panel input') && !(e.target.matches('.dj-search') && ['ArrowUp', 'ArrowDown', 'Enter'].includes(e.key)) || e.ctrlKey && e.key !== 'f' || e.altKey) return;
     if (window.DJA?.onKey(e)) { e.preventDefault(); e.stopPropagation(); return; }
+    if (['ArrowUp', 'ArrowDown', 'Enter'].includes(e.key) && !document.querySelector('.djs-panel, .djk, .dja:not(.peek)')) {
+      if (e.key === 'Enter' && e.target.closest?.('button') && !e.target.closest('.dj-list, .dj-tree')) return;
+      e.preventDefault(); e.stopPropagation();
+      if (e.key === 'Enter') { if (!e.repeat) load(freeDeck(), list[sel]); } else select(sel + (e.key === 'ArrowUp' ? -1 : 1), true);
+      return;
+    }
     const k = e.key.toLowerCase(), A_ = D[0], B_ = D[1];
     const map = {
       z: () => A_.toggle(), m: () => B_.toggle(), c: () => deckAction(A_, 'sync'), b: () => deckAction(B_, 'sync'),
