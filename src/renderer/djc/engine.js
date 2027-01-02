@@ -11,7 +11,7 @@ const DJE = (() => {
   };
   const set = Object.assign({}, DEF, (() => { try { return JSON.parse(localStorage.getItem('st-djc-set') || '{}'); } catch { return {}; } })());
   const saveSet = () => { try { localStorage.setItem('st-djc-set', JSON.stringify(set)); } catch { /* ignore */ } };
-  let ctx = null, ready = null, masterIn, masterDry, masterGain, limiter, merger, cueBus, phonesMixC, phonesMixM, phonesGain, phonesDest, phonesEl, masterAn, recTap;
+  let ctx = null, ready = null, stretch = false, masterIn, masterDry, masterGain, limiter, merger, cueBus, phonesMixC, phonesMixM, phonesGain, phonesDest, phonesEl, masterAn, recTap;
   const listeners = new Set();
   const emit = (ev, d) => listeners.forEach(f => { try { f(ev, d); } catch (e) { console.error(e); } });
   const db = v => Math.pow(10, v / 20);
@@ -23,7 +23,8 @@ const DJE = (() => {
     ready = (async () => {
       ctx = new AudioContext({ latencyHint: 'interactive' });
       await ctx.audioWorklet.addModule('djc/deck-worklet.js');
-      await ctx.audioWorklet.addModule('djc/vendor/soundtouch-processor.js');
+      try { await ctx.audioWorklet.addModule('djc/vendor/soundtouch-processor.js'); stretch = true; }
+      catch (e) { console.error(e); emit('error', 'Key lock and key shift are unavailable, everything else works'); }
       masterIn = ctx.createGain(); masterDry = ctx.createGain();
       masterGain = ctx.createGain(); masterGain.gain.value = db(-3);
       limiter = new AudioWorkletNode(ctx, 'st-djlimit', { outputChannelCount: [2] });
@@ -40,6 +41,7 @@ const DJE = (() => {
       await route();
       return true;
     })();
+    ready.catch(() => { ready = null; ctx?.close(); ctx = null; });   // let the next load try again
     return ready;
   }
   /* Outputs: master to the chosen device; headphones to their own device through a second player,
@@ -118,7 +120,7 @@ const DJE = (() => {
       const c = ctx;
       this.node = new AudioWorkletNode(c, 'st-djdeck', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
       this.node.port.onmessage = e => this.onMsg(e.data);
-      this.st = new AudioWorkletNode(c, 'soundtouch-processor', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
+      this.st = stretch ? new AudioWorkletNode(c, 'soundtouch-processor', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] }) : c.createGain();
       this.trim = c.createGain();
       this.eqL = c.createBiquadFilter(); this.eqL.type = 'lowshelf'; this.eqL.frequency.value = 70;
       this.eqM = c.createBiquadFilter(); this.eqM.type = 'peaking'; this.eqM.frequency.value = 1000; this.eqM.Q.value = 0.7;
@@ -266,6 +268,7 @@ const DJE = (() => {
       if (!this.node) return;
       this.send({ t: 'rate', v: this.rate });
       const st = this.st.parameters;
+      if (!st) return;
       st.get('playbackRate').setValueAtTime(this.keylock ? this.rate : 1, ctx.currentTime);
       st.get('pitchSemitones').setValueAtTime(this.keyShift, ctx.currentTime);
     }
@@ -474,7 +477,7 @@ const DJE = (() => {
   const recElapsed = () => recOn ? (performance.now() - recStart) / 1000 : 0;
 
   let followT = 0, histT = 0;
-  function start() { clearInterval(followT); followT = setInterval(() => decks.forEach(d => d.follow()), 50); clearInterval(histT); histT = setInterval(trackHistory, 500); }
+  function start() { ctx?.resume(); clearInterval(followT); followT = setInterval(() => decks.forEach(d => d.follow()), 50); clearInterval(histT); histT = setInterval(trackHistory, 500); }
   function stop() { clearInterval(followT); clearInterval(histT); if (recOn) recStopFn(); fx.on = false; fxTear(); decks.forEach(d => d.playing && d.pause()); }
   return {
     init, decks, master, setMaster, setXf, get xf() { return xfPos; }, mixer, setMixer, masterLevel, set, setSetting, DEF, outputs, route, phonesState,

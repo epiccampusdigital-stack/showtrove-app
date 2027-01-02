@@ -87,7 +87,7 @@ const DJA = (() => {
   function keyFit(a, b) { const x = /^(\d+)([AB])$/.exec(a), y = /^(\d+)([AB])$/.exec(b); if (!x || !y) return null; if (x[1] === y[1]) return true; const d = Math.min((x[1] - y[1] + 12) % 12, (y[1] - x[1] + 12) % 12); return x[2] === y[2] && d === 1; }
   function attach(layer) {
     line = document.createElement('div'); line.className = 'dj-coach'; line.setAttribute('role', 'status');
-    layer.querySelector('.dj-browser').before(line);
+    layer.querySelector('.dj-count').after(line);
     clearInterval(coachT); coachT = setInterval(tick, 500);
   }
   function detach() { clearInterval(coachT); line = null; drill = null; }

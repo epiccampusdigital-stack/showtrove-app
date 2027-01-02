@@ -32,31 +32,32 @@ const DJC = (() => {
       <div class="dj-overwrap"><canvas class="dj-over" title="Click to jump (needle search)"></canvas>
         <div class="dj-gridbar" hidden><span>Beat grid</span><button data-g="-10" title="Grid earlier">◀ 10 ms</button><button data-g="10" title="Grid later">10 ms ▶</button><button data-g="here" title="Beat 1 is where the track is now">1 here</button><button data-g="half" title="Half the BPM">BPM ½×</button><button data-g="double" title="Double the BPM">BPM 2×</button><button data-g="tap" title="Tap 4+ times on the beat">TAP</button><button data-a="grid" aria-label="Close grid">✕</button></div></div>
       <div class="dj-body">
-        <div class="dj-pads">
-          <div class="dj-hot">${Array.from({ length: 8 }, (_, n) => `<button data-hot="${n}" style="--c:${COL[n]}" title="Hot cue ${n + 1} (right-click to delete)">${n + 1}</button>`).join('')}</div>
-          <div class="dj-looprow"><button data-a="lin">IN</button><button data-a="lout">OUT</button><button data-a="reloop">RELOOP</button></div>
-          <div class="dj-autoloop">${[0.25, 0.5, 1, 2, 4, 8, 16, 32].map(b => `<button data-loop="${b}">${b < 1 ? '1/' + 1 / b : b}</button>`).join('')}</div>
-          <div class="dj-looprow"><button data-a="lhalf" title="Halve loop">½×</button><button data-a="ldouble" title="Double loop">2×</button><button data-a="jback" title="Beat jump back">◀ <span data-jump>4</span></button><button data-a="jfwd" title="Beat jump forward"><span data-jump>4</span> ▶</button></div>
-        </div>
         <div class="dj-jogcol">
           <div class="dj-jog" title="Centre: scratch (vinyl mode). Outer ring: nudge the tempo"><div class="dj-platter"><i class="dj-mark"></i></div><div class="dj-jogc"><b class="num dj-jt">0:00</b><small class="dj-jmode"></small></div></div>
-          <div class="dj-trans"><button class="dj-cue" data-hold="cue">CUE</button><button class="dj-play" data-a="play" aria-label="Play or pause"><span>▶</span><span>❚❚</span></button></div>
+        </div>
+        <div class="dj-pads">
+          <div class="dj-hot">${Array.from({ length: 8 }, (_, n) => `<button data-hot="${n}" style="--c:${COL[n]}" title="Hot cue ${n + 1} (right-click to delete)">${n + 1}</button>`).join('')}</div>
+          <div class="dj-autoloop">${[0.25, 0.5, 1, 2, 4, 8, 16, 32].map(b => `<button data-loop="${b}" title="${b < 1 ? '1/' + 1 / b : b}-beat loop">${b < 1 ? '1/' + 1 / b : b}</button>`).join('')}</div>
+          <div class="dj-looprow"><button data-a="lin">IN</button><button data-a="lout">OUT</button><button data-a="reloop">LOOP</button><button data-a="lhalf" title="Halve loop">½×</button><button data-a="ldouble" title="Double loop">2×</button><button data-a="jback" title="Beat jump back">◀<span data-jump>4</span></button><button data-a="jfwd" title="Beat jump forward"><span data-jump>4</span>▶</button></div>
         </div>
         <div class="dj-tempo">
-          <div class="dj-tbtns"><button data-a="sync" class="dj-sync">SYNC</button><button data-a="master" class="dj-mst">MASTER</button></div>
-          <div class="dj-tfader"><input type="range" class="dj-pitch" min="-100" max="100" step="0.5" value="0" aria-label="Tempo"><span class="dj-range num" data-a="range" title="Tempo range (click to change)">±10%</span></div>
-          <div class="dj-tbtns"><button data-a="mt" title="Master Tempo: keep the key when the tempo changes">MT</button><button data-a="q" title="Quantize">Q</button></div>
-          <div class="dj-tbtns"><button data-a="slip">SLIP</button><button data-a="rev">REV</button></div>
-          <div class="dj-tbtns dj-keysh"><button data-a="kdown" title="Key down">♭</button><span class="num" data-keysh>0</span><button data-a="kup" title="Key up">♯</button></div>
+          <div class="dj-tfader"><input type="range" class="dj-pitch" min="-100" max="100" step="0.5" value="0" aria-label="Tempo"></div>
+          <button class="dj-range num" data-a="range" title="Tempo range (click to change)">±10%</button>
         </div>
+      </div>
+      <div class="dj-trans">
+        <button class="dj-cue" data-hold="cue">CUE</button><button class="dj-play" data-a="play" aria-label="Play or pause"><span>▶</span><span>❚❚</span></button>
+        <button data-a="sync" class="dj-sync">SYNC</button><button data-a="master" class="dj-mst">MASTER</button>
+        <span class="dj-sp"></span>
+        <button data-a="mt" title="Master Tempo: keep the key when the tempo changes">MT</button><button data-a="q" title="Quantize">Q</button><button data-a="slip">SLIP</button><button data-a="rev">REV</button>
+        <span class="dj-keysh"><button data-a="kdown" title="Key down">♭</button><span class="num" data-keysh>0</span><button data-a="kup" title="Key up">♯</button></span>
       </div>
     </div>`;
   }
   const chHtml = i => `<div class="dj-ch c${i}" data-d="${i}">
-      ${knob(`d${i}.trim`, 'TRIM')}${knob(`d${i}.hi`, 'HI')}${knob(`d${i}.mid`, 'MID')}${knob(`d${i}.low`, 'LOW')}
-      ${knob(`d${i}.filter`, 'COLOR', -1, 1, 0, 'filter')}
-      <button class="dj-chcue" data-a="chcue" data-d="${i}" title="Send to headphones">CUE</button>
-      <div class="dj-chf"><div class="dj-vu"><i></i></div><input type="range" class="dj-fader" min="0" max="1" step="0.005" value="0.8" data-d="${i}" aria-label="Channel ${'AB'[i]} fader"></div>
+      <div class="dj-knobs">${knob(`d${i}.trim`, 'TRIM')}${knob(`d${i}.hi`, 'HI')}${knob(`d${i}.mid`, 'MID')}${knob(`d${i}.low`, 'LOW')}${knob(`d${i}.filter`, 'COLOR', -1, 1, 0, 'filter')}</div>
+      <div class="dj-strip"><div class="dj-chf"><div class="dj-vu"><i></i></div><input type="range" class="dj-fader" min="0" max="1" step="0.005" value="0.8" data-d="${i}" aria-label="Channel ${'AB'[i]} fader"></div>
+        <button class="dj-chcue" data-a="chcue" data-d="${i}" title="Send to headphones">CUE</button></div>
     </div>`;
   const mixerHtml = () => `<div class="dj-mixer">
       ${chHtml(0)}
@@ -109,6 +110,7 @@ const DJC = (() => {
     E.start();
     off = E.on(onEvent);
     bind(); fillOutputs(); buildList(); paintAll(); window.DJA?.attach(L);
+    if (!A.loaded) loadAudio();   // the library is otherwise only read when the Music tab is opened
     E.setXf(E.xf); ['master', 'phonesMix', 'phonesLevel'].forEach(k => E.setMixer(k, E.mixer[k]));
     raf = requestAnimationFrame(frame);
     L.focus();
@@ -132,6 +134,7 @@ const DJC = (() => {
 
   /* ---------- painting ---------- */
   function paintAll() { D.forEach(paintDeck); paintPhones(); }
+  function libraryChanged() { if (L) buildList(); }
   function paintDeck(d) {
     const el = $(`.dj-deck[data-d="${d.i}"]`); if (!el) return;
     const t = d.track;
@@ -281,7 +284,7 @@ const DJC = (() => {
         <span class="dj-rkey" data-ok="${ok}">${esc(S.keyNotation === 'musical' ? t.keyName : t.key) || '…'}</span>
         <span class="dj-en">${t.energy ? `<i style="--e:${t.energy}"></i>` : ''}</span><span class="num">${fmt(t.dur)}</span>
         <span class="dj-ld"><button data-load="0">A</button><button data-load="1">B</button></span></div>`;
-    }).join('') : `<p class="dj-empty">${A.tracks?.length ? 'Nothing matches.' : 'No music yet. Press “Add music folder” and pick the folder or drive your songs are on.'}</p>`;
+    }).join('') : `<p class="dj-empty">${!A.loaded ? 'Reading your music library…' : A.tracks?.length ? 'Nothing matches.' : 'No music yet. Press “Add music folder” and pick the folder or drive your songs are on.'}</p>`;
   }
 
   /* ---------- controls ---------- */
@@ -416,7 +419,10 @@ const DJC = (() => {
     lst.addEventListener('click', e => { const b = e.target.closest('[data-load]'); if (!b) return; load(D[+b.dataset.load], list[+b.closest('.dj-row').dataset.i]); });
     lst.addEventListener('dblclick', e => { const r = e.target.closest('.dj-row'); if (!r) return; const d = D.find(x => !x.playing && !x.track) || D.find(x => !x.playing) || D[0]; load(d, list[+r.dataset.i]); });
     lst.addEventListener('dragstart', e => { const r = e.target.closest('.dj-row'); if (r) e.dataTransfer.setData('text/st-track', r.dataset.i); });
-    L.querySelector('[data-a="addfolder"]').onclick = async () => { try { await api.addAudioFolder('music'); toast('Folder added. Showtrove is reading it — songs appear here as they\'re found.'); } catch (e) { toast(String(e.message || e)); } };
+    L.querySelector('[data-a="addfolder"]').onclick = async () => {
+      const count = () => (A.tracks || []).filter(t => t.kind !== 'books').length, before = (A.folders || []).length;
+      try { const st = await api.addAudioFolder('music'); if (!st) return; setAudio(st); if ((A.folders || []).length > before) toast(`Folder added. ${count()} songs in your library.`); } catch (e) { toast(String(e.message || e)); }
+    };
     addEventListener('keydown', keys, true); addEventListener('keyup', keysUp, true);
   }
   async function toggleRec() {
@@ -532,6 +538,6 @@ const DJC = (() => {
     el.addEventListener('change', e => { const i = e.target.closest('[data-s]'); if (!i) return; const k = i.dataset.s; const v = i.type === 'checkbox' ? i.checked : (isNaN(+i.value) ? i.value : +i.value); E.setSetting(k, v); if (k === 'range') D.forEach(d => d.setPitch(d.pitch, true)); paintAll(); D.forEach(d => { d._ov = null; }); paintAll(); buildList(); });
     el.addEventListener('click', e => { if (e.target === el || e.target.closest('[data-x]')) el.remove(); if (e.target.closest('[data-reset]')) { Object.keys(E.DEF).forEach(k => E.setSetting(k, E.DEF[k])); el.remove(); settings(); paintAll(); } });
   }
-  return { open, close, get isOpen() { return !!L; } };
+  return { open, close, libraryChanged, get isOpen() { return !!L; } };
 })();
 window.DJC = DJC;

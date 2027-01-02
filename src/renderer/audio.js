@@ -451,6 +451,7 @@ function setAudio(st) {
   window.resetFacts?.();
   cache = null;
   rerender();
+  window.DJC?.libraryChanged();
 }
 let loading = null;
 function loadAudio() { loading ||= api.audioState().then(setAudio).finally(() => { loading = null; }); }
